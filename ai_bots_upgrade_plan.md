@@ -153,44 +153,159 @@ record_players_gameplay_for_training_bots/
 
 ### 4.4. Таксономия событий
 
-Минимальный набор типов событий:
+Ниже не минимальный набор, а рекомендуемый набор для обучения. Он разделён по слоям: наблюдение, собственное состояние, действие, исход, карты и внутренние решения бота. Именно такая структура позволяет быстро получить пары «что видел — что сделал — что получилось», а не просто список разрозненных действий.
 
-- `game_start`, `game_end`;
-- `round_start`, `round_end`;
-- `state` — сэмпл состояния;
-- `move_intent` — намерение движения (для ботов) или вычисленный вектор движения (для людей);
-- `look` — изменение yaw/pitch;
-- `enemy_visible`, `enemy_lost`;
-- `aim_start`, `aim_end`;
-- `shoot`, `shot_hit`, `shot_miss`;
+#### 4.4.1. Жизненный цикл
+
+- `game_start` — `game_id`, версия плагина, сервер, мир, карта, зона, команды, состав, уровни и стили ботов, хеш конфига, seed.
+- `game_end` — причина завершения, победитель, счёт, длительность, число раундов.
+- `round_start` — номер раунда, центр и границы зоны, счёт команд, число живых, состояние колод, состав ботов.
+- `phase_change` — `COUNTDOWN`, `CARDS`, `PLAYING`, `ROUND_END`, `GAME_END`.
+- `round_end` — победитель, счёт, длительность, порядок смертей, оставшиеся карты.
+- `draft_start`, `draft_end` — начало и конец выбора карт, лимит времени, кто ещё выбирает.
+- `disconnect`, `reconnect` — время отсутствия, был ли игрок активен, сохранился ли прогресс.
+- `afk_warning`, `afk_kick` — оставшиеся секунды, причина.
+- `perf_sample` — TPS, MSPT, число игроков, число ботов, размер очереди записи.
+
+#### 4.4.2. Наблюдение и восприятие
+
+- `observation` — главный сэмпл восприятия. Содержит:
+  - видимых врагов: id, дистанция, угол, линия видимости, находится ли в укрытии, видимая часть тела;
+  - союзников: id, дистанция, HP, позиция;
+  - слышимые события: выстрел, шаги, взрыв, направление;
+  - направление последнего урона;
+  - ближайшие укрытия и точки выхода;
+  - состояние зоны, таймер раунда, счёт.
+- `enemy_visible` — первый контакт с врагом: дистанция, угол, причина обнаружения (зрение, слух, урон).
+- `enemy_lost` — причина потери: стена, дальность, FOV, невидимость, смерть.
+- `visibility_sample` — периодическая проверка, кто виден и кто нет; используется для расчёта реакции.
+- `threat_detected` — звук выстрела, попадание, шаги, взрыв, направление и примерная дистанция.
+- `cover_candidate` — найденные укрытия с оценкой безопасности и дистанцией.
+
+#### 4.4.3. Собственное состояние
+
+- `state` — позиция, скорость, yaw/pitch, onGround, sneaking, sprinting, HP, max HP, ammo, max ammo, карты, эффекты, кулдауны, заряды щита, прогресс перезарядки, пинг, уровень и стиль бота.
+- `status_effect` — наложение и окончание эффекта: тип, уровень, длительность, источник.
+- `cooldown_update` — изменение кулдаунов выстрела, блока, перезарядки, способности.
+- `health_change` — HP до и после, причина, атакующий, был ли щит или спасение.
+
+#### 4.4.4. Действия и намерения
+
+- `move_intent` — направление движения, стрейф, прыжок, приседание, спринт; для бота — внутреннее намерение, для человека — вычисленный вектор из `PlayerMoveEvent`.
+- `look_delta` — изменение yaw/pitch, угловая скорость, ошибка относительно цели.
+- `aim_sample` — текущий угол на цель, ошибка в градусах, расстояние, движется ли цель.
+- `action_intent` — что игрок или бот собирался сделать: стрелять, блокировать, перезаряжаться, прыгнуть, использовать способность.
+- `action_result` — что получилось: успех, отмена, промах, блок, парирование, прерывание.
+- Для людей сервер не видит сырые клавиши WASD. Поэтому сохраняется вычисленное намерение и отдельно отмечается `input_inferred: true`. Для ботов сохраняется настоящее внутреннее намерение.
+
+#### 4.4.5. Бой
+
+- `shoot` — патроны до и после, число пуль, разброс, цель, дистанция, ошибка прицела, задержка реакции, стрельба во время перезарядки, цена HP.
+- `bullet_spawn` — начальная позиция, направление, скорость, число отскоков, самонаведение, пробивание.
+- `bullet_hit` — цель, точка попадания, урон, дистанция, отскок, был ли щит, парирование, убийство.
+- `bullet_miss` — цель, причина промаха, дистанция, угол.
+- `damage_dealt`, `damage_taken` — источник, причина, сумма, HP до и после, щит, спасение, атрибуция.
+- `block_start`, `block_end`, `block_parry`, `block_break` — заряды, длительность, угол атаки, результат.
+- `reload_start`, `reload_end`, `reload_cancel` — причина, длительность, остаток патронов.
+- `ability_use`, `ability_effect` — карта, цель, значение, кулдаун, результат.
+- `kill`, `death` — убийца, последний дамагер, причина, время жизни, карты, HP, позиция.
+- `save_trigger`, `revive` — Bullet Time, Second Wind, Phoenix, здоровье после, номер раунда.
+
+#### 4.4.6. Навигация, укрытия и тактика
+
+- `navigation` — текущий waypoint, длина пути, застревание, обход стены, выход из комнаты, узел NavMesh.
+- `cover_search`, `cover_enter`, `cover_exit` — укрытие, дистанция до врага, безопасность, причина выхода.
+- `peek_start`, `peek_end` — выглядывание из-за укрытия, длительность, был ли выстрел.
+- `ambush_start`, `ambush_end` — засада, позиция, направление ожидания, результат.
+- `jump`, `land`, `fall`, `jump_pad`, `elevator`, `wrong_map_teleport` — вертикальные события и ошибки.
+- `tactic_change` — старая и новая тактика, причина, HP, патроны, дистанция, цель.
+- `bot_stuck`, `bot_unstuck`, `path_replan` — проблемы навигации и их решения.
+
+#### 4.4.7. Карты и экономика
+
+- `draft_start`, `draft_end`.
+- `card_offer` — полный список предложенных карт: id, family, rarity, effects, synergy hints; текущая колода, стиль, уровень, HP, счёт, лимит времени, auto.
+- `card_hover` — какая карта рассматривалась и сколько времени; для 3D-сцены — момент наведения/подхода.
+- `card_score` — оценки бота по каждой карте и компоненты оценки.
+- `card_pick` — выбранная карта, слот, время решения, auto, причина, оценки, изменение колоды.
+- `card_auto_pick` — автоматический выбор по таймауту.
+- `card_reroll` — если появится механика реролла.
+- `deck_snapshot` — колода на старте раунда.
+- `card_effect_trigger` — какая карта сработала, по какому триггеру, с каким значением.
+
+#### 4.4.8. Внутренние решения бота
+
+- `bot_decision` — уровень, стиль, тактика, цель, дистанция, реакция, ошибка прицела, кулдауны, выбранное действие.
+- `bot_target_candidates` — список кандидатов с оценками, выбранная цель и причина выбора.
+- `bot_action_candidates` — список рассмотренных действий с оценками: атаковать, отступить, укрыться, блокировать, перезарядиться.
+- `bot_card_eval` — оценки карт при драфте.
+- `bot_persona` — seed личности, стиль, уровень, индивидуальные модификаторы.
+- `bot_error` — застревание, неудачный прыжок, промах, поздняя реакция.
+
+#### 4.4.9. Качество данных
+
+- `record_status` — размер очереди, потерянные строки, статус файла.
+- `perf_sample` — TPS, MSPT, пинг, число сущностей.
+- `schema_version`, `plugin_version`, `config_hash` — в `meta.json` и в начале файлов.
+
+#### 4.4.10. Приоритеты событий
+
+P0 — без этого обучение невозможно:
+
+- `observation`;
+- `state`;
+- `move_intent`, `look_delta`;
+- `action_intent`, `action_result`;
+- `shoot`, `bullet_hit`, `bullet_miss`;
 - `damage_dealt`, `damage_taken`;
-- `block_start`, `block_end`;
-- `reload_start`, `reload_end`;
-- `ability_use` — карточная способность;
-- `jump`, `land`, `jump_pad`;
-- `card_offer`, `card_pick`, `card_auto_pick`;
-- `kill`, `death`;
-- `round_win`, `round_loss`;
-- `bot_decision` — снимок внутреннего решения бота;
-- `afk_kick` — если сработал AFK-кик;
-- `disconnect`.
+- `card_offer`, `card_pick`;
+- `bot_decision`, `bot_target_candidates`;
+- `kill`, `death`, `round_end`.
+
+P1 — сильно улучшает качество:
+
+- укрытия и навигация;
+- `status_effect`, `save_trigger`, `revive`;
+- `tactic_change`, `peek`, `ambush`;
+- `card_score`, `card_hover`, `deck_snapshot`;
+- `threat_detected`, `enemy_lost`.
+
+P2 — полезно, но не блокирует первый релиз:
+
+- детальная траектория пуль;
+- звуковые события;
+- `perf_sample`;
+- подробные кандидаты действий на каждом тике.
+
+#### 4.4.11. Почему это ускоряет обучение
+
+- `observation` + `action_intent` дают пару «состояние → действие» для imitation learning.
+- `action_result`, `damage`, `kill`, `round_end` дают исход и позволяют считать reward или credit assignment.
+- `bot_target_candidates` и `bot_action_candidates` позволяют учить не только «что выбрал», но и «из чего выбирал»; это резко повышает качество ранжирования.
+- `card_offer` + `card_pick` + `decision_ms` дают готовый датасет для модели карт.
+- `enemy_visible` + `aim_sample` + `shoot` дают точное время реакции и ошибку прицела.
+- `tactic_change`, `cover_*`, `peek_*` дают человеческие паттерны движения и боя.
+- `meta.json` и `bot_persona` позволяют отделять стиль от уровня и не переобучаться на одного игрока.
 
 ### 4.5. Сэмплирование
 
 Для реальных игроков:
 
-- состояние — 10 Гц, то есть раз в 2 тика;
+- состояние и `observation` — 10 Гц, то есть раз в 2 тика;
 - события — без прореживания;
-- карты — каждое открытие драфта и каждый выбор;
-- движение — из `PlayerMoveEvent`, но записывать не каждый пакет, а агрегированный сэмпл с частотой состояния.
+- карты — каждое открытие драфта, наведение и каждый выбор;
+- движение — из `PlayerMoveEvent`, но записывать не каждый пакет, а агрегированный сэмпл с частотой состояния;
+- вместо `bot_target_candidates` для людей пишутся `action_intent` и `action_result`.
 
 Для ботов:
 
 - состояние — 5 Гц или только при смене тактики/цели;
-- решения — each decision snapshot (`bot_decision`);
-- события — выстрелы, попадания, блок, смерть, карта.
+- `observation` — 5 Гц, а рядом с врагом чаще, вплоть до 10 Гц;
+- решения — каждый `bot_decision` и список кандидатов;
+- события — выстрелы, попадания, блок, смерть, карта;
+- P2-события (траектория пуль, звук, подробные кандидаты на каждом тике) можно включать отдельным флагом.
 
-Нельзя писать состояние всех 500 ботов каждый тик. Это создаст десятки тысяч строк в секунду и гигабайты за игру.
+Нельзя писать состояние и полное наблюдение всех 500 ботов каждый тик. Это создаст десятки тысяч строк в секунду и гигабайты за игру. Для дальних ботов LOD уже снижает частоту, и запись должна следовать той же логике.
 
 ### 4.6. Асинхронная запись
 
@@ -227,16 +342,21 @@ record_players_gameplay_for_training_bots/
 - `GameManager.startGame` — создать папку игры и `meta.json`;
 - `GameManager.startRound` — создать папку раунда;
 - `GameManager.endRound`, `drawRound`, `endGame`, `stopGame` — закрыть файлы, записать итоги, сжать;
-- `GameManager.onPlayerDeath` — события смерти и атрибуции;
+- `GameManager.onPlayerDeath` — события смерти, атрибуции, `save_trigger` и `revive`;
 - `GameManager.onPlayerRespawn` — событие респавна;
-- `CardManager.openCardSelection` или `CardGUIListener.open` — `card_offer`;
-- `CardManager.selectCard` — `card_pick`, включая автоматический выбор;
-- `CardGUIListener.findBestCardSlot` — снимок оценок карт для бота;
-- `PlayerMoveEvent` — движение и поворот камеры человека;
-- `BotAI` — `bot_decision`, текущая цель, тактика, стиль, уровень, ошибка прицела, решение о выстреле;
-- `RoundsEntities` — `shoot`, `shot_hit`, `shot_miss`, `damage_dealt`, `damage_taken`;
-- `GunItem` — перезарядка, блок, карточные способности;
-- `MatchStatsManager` — контрольные суммы убийств, смертей, урона.
+- `GameManager.startAfkMonitoring` / `tickAfk` — `afk_warning` и `afk_kick`;
+- `CardManager.openCardSelection` или `CardGUIListener.open` — `draft_start`, `card_offer`;
+- `CardManager.selectCard` — `card_pick`, `card_auto_pick`, включая автоматический выбор;
+- `CardGUIListener.findBestCardSlot` — `card_score` и `card_pick` с оценками;
+- `PlayerMoveEvent` — `move_intent`, `look_delta`, движение и поворот камеры человека;
+- `BotAI` — `observation`, `bot_decision`, `bot_target_candidates`, `bot_action_candidates`, `tactic_change`, `cover_*`, `peek_*`, `navigation`, `bot_error`;
+- `FakeBot` — `jump`, `land`, `jump_pad`, `bot_persona`;
+- `RoundsEntities` — `shoot`, `bullet_spawn`, `bullet_hit`, `bullet_miss`, `damage_dealt`, `damage_taken`;
+- `GunItem` — `action_intent`, `block_*`, `reload_*`, `ability_use`, `ability_effect`;
+- `LegendaryEffects` — `save_trigger`, `status_effect`, `health_change`;
+- `BlockListener` — `jump_pad`, `elevator`, `wrong_map_teleport`;
+- `MatchStatsManager` — контрольные суммы убийств, смертей, урона;
+- `RoundsConfig` — `config_hash` и `meta.json`.
 
 ## 5. Схема данных
 
@@ -277,7 +397,46 @@ record_players_gameplay_for_training_bots/
 }
 ```
 
-### 5.2. Видимость врага
+### 5.2. Наблюдение
+
+```json
+{
+  "type": "observation",
+  "actor": "sha1:abc123",
+  "round_time_ms": 45000,
+  "team_score": 1,
+  "enemy_score": 2,
+  "enemies": [
+    {
+      "id": "sha1:def456",
+      "distance": 12.4,
+      "angle_deg": 18.2,
+      "has_los": true,
+      "in_cover": false,
+      "visible_part": "upper_body",
+      "hp_estimate": 0.7,
+      "aiming_at_me": true
+    }
+  ],
+  "allies": [
+    {"id": "sha1:aaa111", "distance": 6.1, "hp": 14.0}
+  ],
+  "sounds": [
+    {"kind": "shot", "direction_deg": -120.0, "distance": 9.5, "age_ms": 180},
+    {"kind": "footstep", "direction_deg": 45.0, "distance": 3.2, "age_ms": 60}
+  ],
+  "damage_from_deg": -110.0,
+  "covers": [
+    {"x": 3.0, "y": -50.0, "z": 11.0, "distance": 4.2, "safe": true}
+  ],
+  "zone_center": [0.0, -50.0, 0.0],
+  "alive_allies": 2,
+  "alive_enemies": 3,
+  "input_inferred": false
+}
+```
+
+### 5.3. Видимость врага
 
 ```json
 {
@@ -291,16 +450,17 @@ record_players_gameplay_for_training_bots/
 }
 ```
 
-### 5.3. Выстрел и попадание
+### 5.4. Выстрел и попадание
 
 ```json
-{"type": "shoot", "actor": "sha1:abc123", "target": "sha1:def456", "ammo_before": 3, "reaction_ms": 280}
-{"type": "shot_hit", "actor": "sha1:abc123", "target": "sha1:def456", "damage": 6.0, "distance": 12.4}
-{"type": "shot_miss", "actor": "sha1:abc123", "target": "sha1:def456"}
-{"type": "damage_taken", "actor": "sha1:abc123", "attacker": "sha1:def456", "damage": 6.0, "hp_before": 23.0, "hp_after": 17.0}
+{"type": "shoot", "actor": "sha1:abc123", "target": "sha1:def456", "ammo_before": 3, "ammo_after": 2, "distance": 12.4, "aim_error_deg": 1.8, "reaction_ms": 280, "during_reload": false, "hp_cost": 0.0}
+{"type": "bullet_spawn", "actor": "sha1:abc123", "bullet_id": 17, "x": 1.5, "y": -49.4, "z": 6.5, "dir": [0.12, 0.02, -0.99], "speed": 2.4, "bounces": 4, "homing": false}
+{"type": "bullet_hit", "actor": "sha1:abc123", "target": "sha1:def456", "bullet_id": 17, "damage": 6.0, "distance": 12.4, "bounce_index": 1, "blocked": false, "lethal": false}
+{"type": "bullet_miss", "actor": "sha1:abc123", "target": "sha1:def456", "bullet_id": 17, "reason": "target_strafe", "distance": 12.4, "angle_deg": 3.1}
+{"type": "damage_taken", "actor": "sha1:abc123", "attacker": "sha1:def456", "cause": "bullet", "damage": 6.0, "hp_before": 23.0, "hp_after": 17.0, "blocked": false, "saved": false}
 ```
 
-### 5.4. Драфт карт
+### 5.5. Драфт карт
 
 ```json
 {
@@ -336,7 +496,7 @@ record_players_gameplay_for_training_bots/
 }
 ```
 
-### 5.5. Решение бота
+### 5.6. Решение бота
 
 ```json
 {
@@ -356,6 +516,37 @@ record_players_gameplay_for_training_bots/
   "is_ambushing": false,
   "card_block_synergy": "empower",
   "decision": "strafe_right"
+}
+```
+
+### 5.7. Кандидаты решений бота
+
+```json
+{
+  "type": "bot_target_candidates",
+  "actor": "sha1:bot123",
+  "candidates": [
+    {"id": "sha1:abc123", "distance": 8.2, "angle_deg": 4.0, "has_los": true, "threat": 0.8, "score": 0.91},
+    {"id": "sha1:def456", "distance": 17.5, "angle_deg": 31.0, "has_los": true, "threat": 0.4, "score": 0.52},
+    {"id": "sha1:ghi789", "distance": 4.1, "angle_deg": 88.0, "has_los": false, "threat": 0.6, "score": 0.23}
+  ],
+  "chosen": "sha1:abc123",
+  "reason": "closest_visible"
+}
+```
+
+```json
+{
+  "type": "bot_action_candidates",
+  "actor": "sha1:bot123",
+  "candidates": [
+    {"action": "shoot", "score": 0.88},
+    {"action": "strafe_right", "score": 0.74},
+    {"action": "take_cover", "score": 0.21},
+    {"action": "reload", "score": 0.05}
+  ],
+  "chosen": "shoot",
+  "reason": "cooldown_ready_and_los"
 }
 ```
 
@@ -573,13 +764,15 @@ BotCardEvaluator
 
 Срок: 3–5 дней.
 
-- события `game`, `round`, `state`, `move`, `look`, `shoot`, `damage`, `card`, `death`;
-- точки интеграции в `GameManager`, `CardManager`, `BotAI`, `RoundsEntities`, `GunItem`;
+- P0-события: `game_start`, `round_start`, `phase_change`, `state`, `observation`, `move_intent`, `look_delta`, `aim_sample`, `action_intent`, `action_result`, `shoot`, `bullet_hit`, `bullet_miss`, `damage_dealt`, `damage_taken`, `card_offer`, `card_pick`, `bot_decision`, `bot_target_candidates`, `bot_action_candidates`, `kill`, `death`, `round_end`;
+- P1-события: `enemy_visible`, `enemy_lost`, `threat_detected`, `status_effect`, `save_trigger`, `revive`, `tactic_change`, `cover_*`, `peek_*`, `ambush_*`, `card_score`, `card_hover`, `deck_snapshot`;
+- точки интеграции в `GameManager`, `CardManager`, `CardGUIListener`, `BotAI`, `FakeBot`, `RoundsEntities`, `GunItem`, `LegendaryEffects`, `BlockListener`;
 - сэмплирование людей и ботов;
 - `meta.json`, `cards.jsonl`, `events.jsonl`;
-- анализ объёма и влияние на TPS.
+- анализ объёма и влияние на TPS;
+- P2-события выключены по умолчанию и включаются отдельным флагом.
 
-Результат: одна игра даёт полный набор файлов, которые читаются скриптом.
+Результат: одна игра даёт полный набор файлов, которые читаются скриптом, а по каждой паре «наблюдение → действие → исход» можно восстановить эпизод без догадок.
 
 ### Этап 2. Анализ и настройка эвристик
 
@@ -629,7 +822,11 @@ BotCardEvaluator
 - отсутствие записи чата, IP и других чувствительных данных;
 - валидация JSON-строк;
 - восстановление после падения: файл не должен быть полностью потерян;
-- отсутствие дубликатов `card_pick` и `shoot` на одно действие;
+- отсутствие дубликатов `card_pick`, `shoot`, `bullet_hit` и `bullet_miss` на одно действие;
+- каждый `card_offer` имеет ровно один `card_pick` или `card_auto_pick`;
+- у каждого `bullet_hit` и `bullet_miss` есть предшествующий `bullet_spawn`;
+- у каждого `shoot` есть цель и рассчитанная ошибка прицела;
+- P2-события не пишутся, пока флаг не включён;
 - отсутствие утечки данных между играми и раундами.
 
 Метрики качества:
@@ -664,7 +861,14 @@ record_players_gameplay_for_training_bots: false
 training-recording:
   sample-rate-human-hz: 10
   sample-rate-bot-hz: 5
+  observation-rate-human-hz: 10
+  observation-rate-bot-hz: 5
+  observation-rate-bot-combat-hz: 10
   record-bots: true
+  record-observations: true
+  record-bot-candidates: true
+  record-p1-events: true
+  record-p2-events: false
   max-queue-size: 10000
   gzip-on-close: true
   max-games-keep: 50
@@ -709,6 +913,9 @@ training-recording:
 - флаг выключен по умолчанию и не влияет на сервер;
 - включение создаёт корректную структуру `game/round/players/bots/cards/events`;
 - люди пишутся с частотой 10 Гц, боты — без перегрузки;
+- P0-события пишутся полностью: наблюдение, действие, исход, карты и решения бота;
+- для людей есть пары `observation` → `action_intent` → `action_result`, для ботов дополнительно `bot_target_candidates` и `bot_action_candidates`;
+- P1-события включены, P2-события выключены по умолчанию и не влияют на объём;
 - данные валидны и читаются скриптом;
 - есть отчёт по реакции, прицелу, стрейфу и картам;
 - `CombatProfile` обновлён по результатам анализа;

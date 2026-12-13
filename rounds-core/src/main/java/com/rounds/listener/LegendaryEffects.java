@@ -63,6 +63,7 @@ public class LegendaryEffects implements Listener {
     private static final Map<UUID, Integer> bulletTimeUsedRound = new ConcurrentHashMap<>();
     private static final Map<UUID, Long> bulletTimeLastTrigger = new ConcurrentHashMap<>();
     private static final Map<UUID, Integer> phoenixUsedRound = new ConcurrentHashMap<>();
+    private static final Map<UUID, Integer> phoenixShieldTokens = new ConcurrentHashMap<>();
     private static final Map<UUID, Long> recentlySaved = new ConcurrentHashMap<>();
     private static final long SAVE_MARK_MS = 750L;
     private static long bulletTimeUntil = 0L;
@@ -154,6 +155,7 @@ public class LegendaryEffects implements Listener {
         fallPeakY.clear();
         bulletTimeUsedRound.clear();
         phoenixUsedRound.clear();
+        phoenixShieldTokens.clear();
         bulletTimeUntil = 0L;
         bulletTimeOwner = null;
         lastRazorwire.clear();
@@ -173,6 +175,7 @@ public class LegendaryEffects implements Listener {
         bulletTimeUsedRound.clear();
         bulletTimeLastTrigger.clear();
         phoenixUsedRound.clear();
+        phoenixShieldTokens.clear();
         bulletTimeUntil = 0L;
         bulletTimeOwner = null;
         lastRazorwire.clear();
@@ -196,6 +199,7 @@ public class LegendaryEffects implements Listener {
         }
         lastRazorwire.remove(uuid);
         isExecuting.remove(uuid);
+        phoenixShieldTokens.remove(uuid);
     }
 
     public static Long getRecallCooldown(UUID uuid) {
@@ -260,6 +264,44 @@ public class LegendaryEffects implements Listener {
     }
 
     /**
+     * Applies the Phoenix revive exactly once and grants a short protective
+     * window. The window is important: bullet fallback writes call
+     * {@code setNoDamageTicks(0)}, so without a real invulnerability flag a
+     * second projectile in the same tick could kill the freshly revived player
+     * right after the chat message.
+     */
+    private static double applyPhoenixSave(Player player) {
+        if (player == null || !player.isOnline()) return 0.0;
+        UUID uuid = player.getUniqueId();
+        double reviveHealth = Math.max(player.getMaxHealth() / 2.0, 2.0);
+        player.setHealth(reviveHealth);
+        player.setFallDistance(0);
+        player.setFireTicks(0);
+        player.setNoDamageTicks(40);
+        player.setInvulnerable(true);
+        int token = phoenixShieldTokens.merge(uuid, 1, Integer::sum);
+        if (instance != null && instance.plugin != null) {
+            Bukkit.getScheduler().scheduleSyncDelayedTask(instance.plugin, () -> {
+                // Only clear the flag if no newer Phoenix/save shield replaced it.
+                if (player.isOnline() && phoenixShieldTokens.getOrDefault(uuid, 0) == token) {
+                    player.setInvulnerable(false);
+                }
+            }, 40L);
+        }
+        player.addPotionEffect(new org.bukkit.potion.PotionEffect(
+                PotionEffectType.REGENERATION, 100, 2));
+        player.addPotionEffect(new org.bukkit.potion.PotionEffect(
+                PotionEffectType.FIRE_RESISTANCE, 100, 0));
+        player.getWorld().playSound(player.getLocation(), Sound.ENTITY_BLAZE_SHOOT, SoundCategory.RECORDS, 0.7f, 1.0f);
+        player.getWorld().spawnParticle(Particle.FLAME, player.getLocation().add(0, 1, 0), 25, 0.5, 0.5, 0.5, 0.05);
+        player.sendMessage(ChatColor.RED + Messages.get("game.phoenix-revived"));
+        if (instance != null && instance.plugin != null) {
+            instance.plugin.getTelemetry().onSaveTrigger(player, "phoenix", reviveHealth);
+        }
+        return reviveHealth;
+    }
+
+    /**
      * Last-line rescue used by PlayerDeathEvent and direct-health writes.
      * Tries Bullet Time, Second Wind and Phoenix in the same order as the
      * damage listener and applies their revive effects. Returns the health the
@@ -308,21 +350,7 @@ public class LegendaryEffects implements Listener {
         }
 
         if (tryConsumePhoenix(uuid, data)) {
-            player.setHealth(Math.max(player.getMaxHealth() / 2.0, 2.0));
-            player.setFallDistance(0);
-            player.setFireTicks(0);
-            player.setNoDamageTicks(40);
-            player.addPotionEffect(new org.bukkit.potion.PotionEffect(
-                    PotionEffectType.REGENERATION, 100, 2));
-            player.addPotionEffect(new org.bukkit.potion.PotionEffect(
-                    PotionEffectType.FIRE_RESISTANCE, 100, 0));
-            player.getWorld().playSound(player.getLocation(), Sound.ENTITY_BLAZE_SHOOT, SoundCategory.RECORDS, 0.7f, 1.0f);
-            player.getWorld().spawnParticle(Particle.FLAME, player.getLocation().add(0, 1, 0), 25, 0.5, 0.5, 0.5, 0.05);
-            player.sendMessage(org.bukkit.ChatColor.RED + Messages.get("game.phoenix-revived"));
-            if (instance != null && instance.plugin != null) {
-                instance.plugin.getTelemetry().onSaveTrigger(player, "phoenix", player.getHealth());
-            }
-            return player.getHealth();
+            return applyPhoenixSave(player);
         }
 
         com.rounds.debug.DebugLog.log("CARD", "NO-SAVE owner=" + player.getName()
@@ -453,18 +481,7 @@ public class LegendaryEffects implements Listener {
                 && tryConsumePhoenix(player.getUniqueId(), data)) {
             clearDecay(player.getUniqueId());
             event.setCancelled(true);
-            player.setHealth(Math.max(player.getMaxHealth() / 2.0, 2.0));
-            player.setFallDistance(0);
-            player.setFireTicks(0);
-            player.setNoDamageTicks(40);
-            player.addPotionEffect(new org.bukkit.potion.PotionEffect(
-                PotionEffectType.REGENERATION, 100, 2));
-            player.addPotionEffect(new org.bukkit.potion.PotionEffect(
-                PotionEffectType.FIRE_RESISTANCE, 100, 0));
-            player.getWorld().playSound(player.getLocation(), Sound.ENTITY_BLAZE_SHOOT, SoundCategory.RECORDS, 0.7f, 1.0f);
-            player.getWorld().spawnParticle(Particle.FLAME, player.getLocation().add(0, 1, 0), 25, 0.5, 0.5, 0.5, 0.05);
-            player.sendMessage(ChatColor.RED + Messages.get("game.phoenix-revived"));
-            plugin.getTelemetry().onSaveTrigger(player, "phoenix", player.getHealth());
+            applyPhoenixSave(player);
             return;
         }
 

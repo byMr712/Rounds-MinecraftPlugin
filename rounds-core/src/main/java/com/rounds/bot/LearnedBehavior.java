@@ -193,7 +193,10 @@ public final class LearnedBehavior {
                 .append(" human_samples=").append(humanSamples)
                 .append(" bot_samples=").append(botSamples)
                 .append(" styles=").append(styles.size())
-                .append(String.format(" blend=%.2f", blend));
+                .append(String.format(" blend=%.2f", blend))
+                .append(" aim=").append(global != null && global.empirical()
+                        ? (sampleAim ? "empirical" : "mean-only") : "legacy")
+                .append(String.format(" noise=%.2fx", aimNoiseScale));
         if (!loaded && lastError != null) sb.append(" error=").append(lastError);
         return sb.toString();
     }

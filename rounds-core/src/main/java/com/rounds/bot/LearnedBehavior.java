@@ -96,7 +96,7 @@ public final class LearnedBehavior {
         requireHumanData = config.getBoolean("bots.learned-behavior.require-human-data", true);
         applyShootProbability = config.getBoolean("bots.learned-behavior.apply-shoot-probability", false);
         sampleAim = config.getBoolean("bots.learned-behavior.sample-aim", true);
-        aimNoiseScale = clamp(config.getDouble("bots.learned-behavior.aim-noise-scale", 1.0), 0.0, 3.0);
+        aimNoiseScale = clamp(config.getDouble("bots.learned-behavior.aim-noise-scale", 0.25), 0.0, 3.0);
         blend = clamp(config.getDouble("bots.learned-behavior.blend", 0.35), 0.0, 1.0);
         maxTurnDeg = clamp(config.getDouble("bots.learned-behavior.max-turn-deg", 30.0), 1.0, 90.0);
         modelPath = config.getString("bots.learned-behavior.file", "behavior/behavior_policy.json");

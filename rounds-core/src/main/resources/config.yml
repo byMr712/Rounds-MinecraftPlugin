@@ -192,8 +192,9 @@ bots:
     blend: 0.35
     # Sample the learned human spread instead of always using the mean turn.
     sample-aim: true
-    # Scale the sampled human error/variance (1.0 = trained distribution).
-    aim-noise-scale: 1.0
+    # Scale the sampled human error (1.0 = raw per-tick spread, which is too
+    # twitchy in a 20 Hz loop; 0.25 keeps human-sized wobble and rare flicks).
+    aim-noise-scale: 0.25
     # Hard per-tick clamp for the learned aim contribution.
     max-turn-deg: 30.0
     # Never activate a model that contains only bot baseline data.

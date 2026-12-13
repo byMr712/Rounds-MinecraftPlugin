@@ -30,6 +30,19 @@ training-recording:
   record-bot-candidates: true
   record-p1-events: true
   record-p2-events: false
+  # Behavior-cloning detail for real players. Turn off to reduce file size.
+  behavior-cloning:
+    enabled: true
+    # Humans are sampled at 20 Hz while an enemy is within 20 blocks.
+    human-combat-hz: 20
+    # Record the actual block/entity under the crosshair.
+    record-crosshair: true
+    # Record the blocks immediately around the player.
+    record-world-context: true
+    # Record bullet spawns for humans even when general P2 bullets are off.
+    record-human-bullets: true
+    # Emit a round-level behavior profile with a derived style hint.
+    record-style-profile: true
   max-queue-size: 10000
   gzip-on-close: true
   max-games-keep: 50

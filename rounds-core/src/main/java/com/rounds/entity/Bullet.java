@@ -67,6 +67,7 @@ public final class Bullet implements RoundsBullet {
     public int getBounceCount() { return bounceCount; }
     public int getTicksLived() { return ticksLived; }
     public int getMaxBounce() { return maxBounce; }
+    public long getCohortId() { return cohortId; }
     public double getHoming() { return homing; }
     public Location getSpawnLocation() { return spawnLoc != null ? spawnLoc.clone() : null; }
     public Location getLastLocation() { return loc != null ? loc.clone() : null; }

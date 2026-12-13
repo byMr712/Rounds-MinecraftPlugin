@@ -902,7 +902,10 @@ Version 2.3 adds an opt-in gameplay telemetry pipeline for offline bot analysis.
 - No chat, IP addresses, passwords or network credentials are recorded. UUIDs are hashed by default.
 - Format: JSON Lines, compressed to `.jsonl.gz` when a round or game closes.
 - Layout: `record_players_gameplay_for_training_bots/game_<date>/round_N/players/`, `bots.jsonl.gz`, `cards.jsonl.gz`, `events.jsonl.gz`, plus `meta.json` and `summary.json`.
-- Rates: humans at 10 Hz, bots at 5 Hz (10 Hz in combat). The recorder never writes every bot on every tick.
+- Rates: humans at 10 Hz normally and 20 Hz in combat when `behavior-cloning` is enabled; bots at 5 Hz (10 Hz in combat). The recorder never writes every bot on every tick.
+- For behavior cloning it records the crosshair target, local blocks around the player, the shot `cohort_id` and `bullet_spawn` for human bullets.
+- At round end it writes `behavior_profile` with a derived `style_hint` (`AGGRESSIVE_FLANKER`, `TACTICAL_SNIPER`, `DEFENSIVE_TURTLE`, `ERRATIC_BRAWLER`) and confidence.
+- `tools/analysis/export_bc_sequences.py` builds aligned per-tick frames for offline training.
 - Writes are asynchronous with a bounded queue. Overflow drops lines and increments a counter instead of stalling a server tick.
 - Status: `/rdebug training`. Reload settings with `/rdebug reload`.
 - Analysis scripts live in `tools/analysis/`: schema validation, metrics, human versus bot comparison, card reports, CSV export and an optional card-model trainer.

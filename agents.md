@@ -645,6 +645,12 @@ public enum BotPlaystyle {
     - **Непрерывная интеграция (CI):** В `.github/workflows/ci.yml` настроен пайплайн на базе LTS Java 17, включающий выполнение юнит-тестов (`:rounds-api:test`, `:rounds-core:test`), сборку NMS 1.20.4 (`quickBuild -PtargetNms=1204`) и генерацию ресурспаков (`buildResourcePacks`) при каждом Pull Request.
 
 18. **Телеметрия игрового процесса и обучение ботов (Gameplay Telemetry):**
+    - **Behavior cloning:** при включённом `training-recording.behavior-cloning.enabled` люди пишутся с частотой 20 Гц в бою (вне боя 10 Гц). Сэмплер работает каждый тик, но боты сохраняют свои 5/10 Гц.
+    - **Crosshair:** для каждого наблюдения человека пишется фактическая сущность или блок под перекрестием, дистанция и `target_source` (`crosshair` или `nearest_visible`). Нельзя подменять цель выстрела «ближайшим видимым врагом» — это ломает обучение прицелу.
+    - **Cohort:** `shoot` и `bullet_spawn` содержат общий `cohort_id`; для человеческих выстрелов `bullet_spawn` пишется даже при выключенном P2.
+    - **World context:** вокруг игрока пишутся блоки под ногами, телом, головой, впереди, слева, справа и сверху.
+    - **Style profile:** в конце раунда пишется `behavior_profile` с `style_hint` (`AGGRESSIVE_FLANKER`, `TACTICAL_SNIPER`, `DEFENSIVE_TURTLE`, `ERRATIC_BRAWLER`), уверенностью и метриками. Это производная эвристика, а не ручная разметка.
+    - **BC export:** `tools/analysis/export_bc_sequences.py` выравнивает `state`, `observation`, `move_intent`, `look_delta`, `aim_sample` и действия по тикам. Модель обучается офлайн; в тике сервера инференса нет.
     - Мастер-флаг `record_players_gameplay_for_training_bots` выключен по умолчанию. При выключенном флаге не создаются папки, потоки и буферы.
     - Реальные игроки являются основным датасетом. Боты пишутся как контрольная группа; игры без людей помечаются `has_humans: false` и `debug_only: true`.
     - Запись ведётся в JSON Lines с ограниченной очередью, сжатием `.jsonl.gz` и счётчиком потерянных строк. Запись никогда не блокирует серверный тик.

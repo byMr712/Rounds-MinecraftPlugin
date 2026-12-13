@@ -11,13 +11,16 @@ import com.rounds.item.GunItem;
 import com.rounds.player.PlayerData;
 import com.rounds.teams.TeamManager.GameTeam;
 import org.bukkit.Bukkit;
+import org.bukkit.FluidCollisionMode;
 import org.bukkit.GameMode;
 import org.bukkit.Location;
+import org.bukkit.block.Block;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
 import org.bukkit.potion.PotionEffect;
 import org.bukkit.scheduler.BukkitTask;
+import org.bukkit.util.RayTraceResult;
 import org.bukkit.util.Vector;
 
 import java.io.File;
@@ -78,6 +81,8 @@ public final class GameplayRecorder {
     private final Map<UUID, String> lastTactic = new HashMap<>();
     private final Map<UUID, Map<String, Double>> lastCardScores = new HashMap<>();
     private final Map<UUID, Map<String, Integer>> lastEffectLevels = new HashMap<>();
+    private final Map<UUID, HumanBehaviorStats> humanBehavior = new HashMap<>();
+    private boolean behaviorProfilesEmitted;
     private final Map<UUID, Boolean> lastPursuing = new HashMap<>();
     private final Map<UUID, Boolean> lastCover = new HashMap<>();
     private final Map<UUID, Boolean> lastAmbush = new HashMap<>();
@@ -92,6 +97,8 @@ public final class GameplayRecorder {
     private final AtomicLong botLineCount = new AtomicLong();
 
     private BukkitTask sampler;
+    private long samplerPeriodTicks = 2L;
+    private double samplesPerSecond = 10.0;
     private long lastPerfMs;
 
     public GameplayRecorder(RoundsPlugin plugin) {
@@ -121,36 +128,52 @@ public final class GameplayRecorder {
     }
 
     public void start() {
-        if (settings.enabled && sampler == null) {
-            sampler = Bukkit.getScheduler().runTaskTimer(plugin, this::sampleTick, 20L, 2L);
+        if (settings.enabled) {
+            startSampler();
         }
     }
 
     public void reloadSettings() {
         TelemetrySettings next = TelemetrySettings.load(plugin.getConfig());
         boolean wasEnabled = settings.enabled;
+        long oldPeriod = samplerPeriodTicks;
         settings = next;
         if (!next.enabled) {
             if (active) endGame(null, "recording-disabled");
-            if (sampler != null) {
-                sampler.cancel();
-                sampler = null;
-            }
+            stopSampler();
             return;
         }
-        if (sampler == null) {
-            sampler = Bukkit.getScheduler().runTaskTimer(plugin, this::sampleTick, 20L, 2L);
-        } else if (!wasEnabled) {
+        long nextPeriod = samplerPeriod();
+        if (sampler == null || oldPeriod != nextPeriod) {
+            stopSampler();
+            startSampler();
+        }
+        if (!wasEnabled) {
             plugin.getLogger().info("Gameplay recording enabled (developer-only telemetry)");
+        }
+    }
+
+    private long samplerPeriod() {
+        return settings.behaviorCloning ? 1L : 2L;
+    }
+
+    private void startSampler() {
+        stopSampler();
+        samplerPeriodTicks = samplerPeriod();
+        samplesPerSecond = 20.0 / samplerPeriodTicks;
+        sampler = Bukkit.getScheduler().runTaskTimer(plugin, this::sampleTick, 20L, samplerPeriodTicks);
+    }
+
+    private void stopSampler() {
+        if (sampler != null) {
+            sampler.cancel();
+            sampler = null;
         }
     }
 
     public void shutdown() {
         endGame(null, "plugin-disable");
-        if (sampler != null) {
-            sampler.cancel();
-            sampler = null;
-        }
+        stopSampler();
     }
 
     public void startGame(java.util.Collection<? extends Player> participants) {
@@ -245,6 +268,8 @@ public final class GameplayRecorder {
         lastTactic.clear();
         lastCardScores.clear();
         lastEffectLevels.clear();
+        humanBehavior.clear();
+        behaviorProfilesEmitted = false;
         lastPursuing.clear();
         lastCover.clear();
         lastAmbush.clear();
@@ -267,6 +292,7 @@ public final class GameplayRecorder {
                 .put("duration_ms", Math.max(0L, System.currentTimeMillis() - roundStartMs));
         gameEvent(end);
         roundEvent(end);
+        emitBehaviorProfiles();
         phase("ROUND_END");
         closeRoundWriters(false);
     }
@@ -281,6 +307,9 @@ public final class GameplayRecorder {
                 .put("has_humans", hasHumans)
                 .put("debug_only", !hasHumans);
         gameEvent(end);
+        if (!behaviorProfilesEmitted) {
+            emitBehaviorProfiles();
+        }
         phase("GAME_END");
         writeSummary(winner, reason);
         closeRoundWriters(true);
@@ -370,7 +399,8 @@ public final class GameplayRecorder {
         roundEvent(ev);
     }
 
-    public void onShot(Player shooter, LivingEntity target, double ammoBefore, double ammoAfter,
+    public void onShot(Player shooter, LivingEntity target, String targetSource, long cohortId,
+                       double ammoBefore, double ammoAfter,
                        boolean duringReload, double hpCost, int bullets, String spread) {
         if (!active || shooter == null) return;
         long now = System.currentTimeMillis();
@@ -381,6 +411,8 @@ public final class GameplayRecorder {
         TelemetryJson.Obj ev = base("shoot", shooter)
                 .put("target", target != null ? actorId(target) : null)
                 .put("target_name", target != null ? sanitize(target.getName()) : null)
+                .put("target_source", targetSource)
+                .put("cohort_id", cohortId)
                 .put("ammo_before", round2(ammoBefore))
                 .put("ammo_after", round2(ammoAfter))
                 .put("damage_hp_cost", round2(hpCost))
@@ -393,15 +425,24 @@ public final class GameplayRecorder {
                 .put("tactic", shooterTactic(shooter));
         actorEvent(shooter, ev);
         roundEvent(ev);
+        if (!isBot(shooter)) {
+            HumanBehaviorStats stats = behavior(shooter);
+            stats.shots++;
+            stats.distanceSum += distance;
+            stats.samples++;
+        }
         addSound(shooter, "shot", distance, shooter != null ? shooter.getLocation() : null);
     }
 
     public void onBulletSpawn(Bullet bullet) {
-        if (!active || !settings.recordP2Events || bullet == null) return;
+        if (!active || bullet == null) return;
         Player shooter = bullet.getShooter().orElse(null);
         if (shooter == null) return;
+        boolean human = !isBot(shooter);
+        if (!settings.recordP2Events && !(human && settings.recordHumanBullets)) return;
         TelemetryJson.Obj ev = base("bullet_spawn", shooter)
                 .put("bullet_id", String.valueOf(bullet.getBulletId()))
+                .put("cohort_id", bullet.getCohortId())
                 .put("stack", bullet.getStack())
                 .put("spawn", locationList(bullet.getSpawnLocation()))
                 .put("dir", vectorList(bullet.getVelocity()))
@@ -430,6 +471,12 @@ public final class GameplayRecorder {
                 .put("lethal", lethal);
         actorEvent(shooter, ev);
         roundEvent(ev);
+        if (!isBot(shooter)) {
+            HumanBehaviorStats stats = behavior(shooter);
+            stats.hits++;
+            stats.damageDealt += damage;
+            stats.samples++;
+        }
         if (target instanceof Player victim) {
             TelemetryJson.Obj dealt = base("damage_dealt", shooter)
                     .put("target", actorId(victim))
@@ -477,6 +524,11 @@ public final class GameplayRecorder {
                 .put("saved", saved);
         actorEvent(victim, ev);
         roundEvent(ev);
+        if (!isBot(victim)) {
+            HumanBehaviorStats stats = behavior(victim);
+            stats.damageTaken += damage;
+            stats.samples++;
+        }
         TelemetryJson.Obj hc = base("health_change", victim)
                 .put("hp_before", round2(hpBefore))
                 .put("hp_after", round2(hpAfter))
@@ -487,6 +539,9 @@ public final class GameplayRecorder {
 
     public void onBlockStart(Player player, int charges, long cooldownMs) {
         if (!active || player == null) return;
+        if (!isBot(player)) {
+            behavior(player).blocks++;
+        }
         TelemetryJson.Obj ev = base("block_start", player)
                 .put("charges", charges)
                 .put("cooldown_ms", cooldownMs);
@@ -510,6 +565,9 @@ public final class GameplayRecorder {
 
     public void onReloadStart(Player player, int durationTicks) {
         if (!active || player == null) return;
+        if (!isBot(player)) {
+            behavior(player).reloads++;
+        }
         TelemetryJson.Obj ev = base("reload_start", player)
                 .put("duration_ticks", durationTicks)
                 .put("ammo", round2(data(player) != null ? data(player).ammo : 0));
@@ -724,13 +782,15 @@ public final class GameplayRecorder {
         long now = System.currentTimeMillis();
 
         if (settings.recordHumans) {
-            int humanEvery = Math.max(1, Math.round(10.0f / settings.sampleRateHumanHz));
-            if (tick % humanEvery == 0) {
-                for (Player p : Bukkit.getOnlinePlayers()) {
-                    if (isBot(p) || p.getGameMode() == GameMode.SPECTATOR || gm.isTargetable(p) == false) continue;
-                    if (plugin.getTeamManager().getPlayerTeam(p.getUniqueId()) == null) continue;
-                    sampleActor(p, false, now);
-                }
+            int normalEvery = samplesForHz(settings.sampleRateHumanHz);
+            int combatEvery = samplesForHz(settings.humanCombatHz);
+            for (Player p : Bukkit.getOnlinePlayers()) {
+                if (isBot(p) || p.getGameMode() == GameMode.SPECTATOR || !gm.isTargetable(p)) continue;
+                if (plugin.getTeamManager().getPlayerTeam(p.getUniqueId()) == null) continue;
+                boolean combat = settings.behaviorCloning && isHumanInCombat(p);
+                int every = combat ? combatEvery : normalEvery;
+                if (tick % every != 0) continue;
+                sampleActor(p, false, now);
             }
         }
 
@@ -742,8 +802,8 @@ public final class GameplayRecorder {
                 if (p == null || !p.isOnline() || p.isDead() || p.getGameMode() == GameMode.SPECTATOR) continue;
                 boolean combat = isBotInCombat(bot, p);
                 int rate = combat ? settings.observationRateBotCombatHz : settings.observationRateBotHz;
-                int interval = Math.max(1, Math.round(10.0f / Math.max(1, rate)));
-                if (plugin.getBotManager().getBots().size() > 100 && !combat) interval = Math.max(interval, 10);
+                int interval = samplesForHz(rate);
+                if (plugin.getBotManager().getBots().size() > 100 && !combat) interval = Math.max(interval, samplesForHz(1));
                 if (tick % interval != 0) continue;
                 sampleActor(p, true, now);
                 sampled++;
@@ -771,6 +831,9 @@ public final class GameplayRecorder {
             double speed = dist / dtSec;
             double dyaw = normalizeAngle(loc.getYaw() - prev.yaw);
             double dpitch = normalizeAngle(loc.getPitch() - prev.pitch);
+            if (!bot) {
+                behavior(p).movement(dx, dz, Math.abs(dyaw) + Math.abs(dpitch));
+            }
             state.put("vx", round2(dx / dtSec)).put("vz", round2(dz / dtSec));
             double intentX = dx;
             double intentZ = dz;
@@ -836,24 +899,36 @@ public final class GameplayRecorder {
             }
         }
 
-        boolean decisionTick = bot && tick % 10 == 0;
+        boolean decisionTick = bot && tick % Math.max(1, (int) Math.round(samplesPerSecond)) == 0;
+        boolean humanCombatDetail = !bot && settings.behaviorCloning && isHumanInCombat(p);
+        int humanObsHz = humanCombatDetail
+                ? Math.max(settings.observationRateHumanHz, settings.humanCombatHz)
+                : settings.observationRateHumanHz;
         boolean observe = settings.recordObservations && (bot
-                ? (tick % Math.max(1, Math.round(10.0f / Math.max(1, isBotInCombat(botByPlayer(p), p)
-                        ? settings.observationRateBotCombatHz : settings.observationRateBotHz))) == 0)
-                : (tick % Math.max(1, Math.round(10.0f / Math.max(1, settings.observationRateHumanHz))) == 0));
+                ? tick % samplesForHz(isBotInCombat(botByPlayer(p), p)
+                        ? settings.observationRateBotCombatHz : settings.observationRateBotHz) == 0
+                : tick % samplesForHz(humanObsHz) == 0);
         List<Player> visible = (observe || decisionTick) ? visibleEnemies(p, bot) : List.of();
         if (observe) {
-            TelemetryJson.Obj obs = observationObject(p, bot, visible);
+            Crosshair crosshair = settings.recordCrosshair ? resolveCrosshair(p) : null;
+            TelemetryJson.Obj obs = observationObject(p, bot, visible, crosshair);
             actorEvent(p, obs);
             trackVisibility(p, visible, now);
             Player nearest = nearest(visible, p);
-            if (nearest != null) {
+            LivingEntity crosshairTarget = crosshair != null && crosshair.entity instanceof LivingEntity living
+                    ? living : null;
+            LivingEntity aimTarget = crosshairTarget != null ? crosshairTarget : nearest;
+            if (aimTarget != null) {
                 TelemetryJson.Obj aim = base("aim_sample", p)
-                        .put("target", actorId(nearest))
-                        .put("distance", round2(p.getEyeLocation().distance(nearest.getEyeLocation())))
-                        .put("aim_error_deg", round2(aimErrorDegrees(p, nearest)))
-                        .put("target_moving", nearest.getVelocity().lengthSquared() > 0.0025)
-                        .put("target_sneaking", nearest.isSneaking());
+                        .put("target", actorId(aimTarget))
+                        .put("target_name", sanitize(aimTarget.getName()))
+                        .put("target_source", crosshairTarget != null ? "crosshair" : "nearest_visible")
+                        .put("distance", round2(p.getEyeLocation().distance(aimTarget.getEyeLocation())))
+                        .put("aim_error_deg", round2(aimErrorDegrees(p, aimTarget)))
+                        .put("target_moving", aimTarget.getVelocity().lengthSquared() > 0.0025)
+                        .put("target_sneaking", aimTarget instanceof Player targetPlayer && targetPlayer.isSneaking())
+                        .put("crosshair_distance", crosshair != null ? round2(crosshair.distance) : null)
+                        .put("crosshair_kind", crosshair != null ? crosshair.kind : null);
                 actorEvent(p, aim);
             }
         }
@@ -962,16 +1037,25 @@ public final class GameplayRecorder {
         }
     }
 
-    public org.bukkit.entity.LivingEntity nearestVisibleTarget(Player player) {
-        if (player == null || !active) return null;
+    public ShotTarget resolveShotTarget(Player player) {
+        if (player == null || !active) return new ShotTarget(null, "none");
         if (isBot(player)) {
             FakeBot bot = botByPlayer(player);
             if (bot != null && bot.getAi() != null && bot.getAi().getCurrentTarget() != null) {
-                return bot.getAi().getCurrentTarget();
+                return new ShotTarget(bot.getAi().getCurrentTarget(), "bot_target");
+            }
+        } else if (settings.recordCrosshair) {
+            Crosshair crosshair = resolveCrosshair(player);
+            if (crosshair.entity instanceof LivingEntity living) {
+                return new ShotTarget(living, "crosshair");
             }
         }
         List<Player> visible = visibleEnemies(player, isBot(player));
-        return nearest(visible, player);
+        return new ShotTarget(nearest(visible, player), "nearest_visible");
+    }
+
+    public org.bukkit.entity.LivingEntity nearestVisibleTarget(Player player) {
+        return resolveShotTarget(player).entity();
     }
 
     private TelemetryJson.Obj stateObject(Player p, PlayerData data, Location loc) {
@@ -1003,6 +1087,13 @@ public final class GameplayRecorder {
                     .put("block_cooldown_ms", Math.max(0L, Math.round(data.blockCd * 1000.0)))
                     .put("hp_cost", round2(data.hpCost));
         }
+        if (!isBot(p)) {
+            HumanBehaviorStats stats = humanBehavior.get(p.getUniqueId());
+            if (stats != null) {
+                o.put("style_hint", stats.styleHint())
+                        .put("style_confidence", stats.styleConfidence());
+            }
+        }
         FakeBot bot = botByPlayer(p);
         if (bot != null) {
             BotAI ai = bot.getAi();
@@ -1016,7 +1107,7 @@ public final class GameplayRecorder {
         return o;
     }
 
-    private TelemetryJson.Obj observationObject(Player p, boolean bot, List<Player> visible) {
+    private TelemetryJson.Obj observationObject(Player p, boolean bot, List<Player> visible, Crosshair crosshair) {
         List<Object> enemies = new ArrayList<>();
         for (Player e : visible) {
             double dist = p.getEyeLocation().distance(e.getEyeLocation());
@@ -1063,10 +1154,21 @@ public final class GameplayRecorder {
         for (Map.Entry<String, Integer> e : currentScores().entrySet()) {
             scoresList.add(e.getKey() + ":" + e.getValue());
         }
+        TelemetryJson.Obj crosshairObj = null;
+        if (crosshair != null) {
+            crosshairObj = TelemetryJson.obj()
+                    .put("kind", crosshair.kind)
+                    .put("distance", round2(crosshair.distance))
+                    .put("entity", crosshair.entity != null ? actorId(crosshair.entity) : null)
+                    .put("entity_name", crosshair.entity != null ? sanitize(crosshair.entity.getName()) : null)
+                    .put("block_type", crosshair.blockType);
+        }
         return base("observation", p)
                 .put("enemies", enemies)
                 .put("allies", allies)
                 .put("sounds", sounds)
+                .put("crosshair", crosshairObj)
+                .put("world_context", settings.recordWorldContext ? worldContext(p) : null)
                 .put("damage_from_deg", lastDamageDirection.get(p.getUniqueId()))
                 .put("covers", covers)
                 .put("zone_center", locationList(plugin.getGameManager().getCurrentZoneCenter()))
@@ -1074,7 +1176,11 @@ public final class GameplayRecorder {
                 .put("alive_allies", countAlive(p, true))
                 .put("alive_enemies", countAlive(p, false))
                 .put("input_inferred", true)
-                .put("observer_bot", bot);
+                .put("observer_bot", bot)
+                .put("style_hint", !bot && humanBehavior.get(p.getUniqueId()) != null
+                        ? humanBehavior.get(p.getUniqueId()).styleHint() : null)
+                .put("style_confidence", !bot && humanBehavior.get(p.getUniqueId()) != null
+                        ? humanBehavior.get(p.getUniqueId()).styleConfidence() : null);
     }
 
     private void trackVisibility(Player p, List<Player> visible, long now) {
@@ -1105,6 +1211,55 @@ public final class GameplayRecorder {
         }
     }
 
+    private Crosshair resolveCrosshair(Player p) {
+        Location eye = p.getEyeLocation();
+        Vector dir = eye.getDirection().normalize();
+        double maxDistance = 64.0;
+        RayTraceResult blockHit = p.getWorld().rayTraceBlocks(eye, dir, maxDistance, FluidCollisionMode.NEVER, true);
+        double blockDistance = blockHit != null && blockHit.getHitBlock() != null
+                ? blockHit.getHitPosition().distance(eye.toVector()) : maxDistance;
+
+        RayTraceResult entityHit = p.getWorld().rayTraceEntities(eye, dir, blockDistance, 0.35,
+                entity -> {
+                    if (entity.equals(p) || !(entity instanceof LivingEntity living) || living.isDead()) return false;
+                    if (entity instanceof Player target) {
+                        return plugin.getGameManager().isTargetable(target) && !sameTeam(p, target);
+                    }
+                    return true;
+                });
+        if (entityHit != null && entityHit.getHitEntity() != null) {
+            Entity hit = entityHit.getHitEntity();
+            return new Crosshair("entity", hit, null,
+                    entityHit.getHitPosition().distance(eye.toVector()));
+        }
+        if (blockHit != null && blockHit.getHitBlock() != null) {
+            return new Crosshair("block", null, blockHit.getHitBlock().getType().name(), blockDistance);
+        }
+        return new Crosshair("air", null, null, maxDistance);
+    }
+
+    private TelemetryJson.Obj worldContext(Player p) {
+        Location loc = p.getLocation();
+        double yaw = Math.toRadians(loc.getYaw());
+        double fx = -Math.sin(yaw);
+        double fz = Math.cos(yaw);
+        double rx = -fz;
+        double rz = fx;
+        return TelemetryJson.obj()
+                .put("feet", blockName(loc.clone().subtract(0, 0.2, 0)))
+                .put("body", blockName(loc.clone().add(0, 1.0, 0)))
+                .put("head", blockName(loc.clone().add(0, 1.7, 0)))
+                .put("ahead", blockName(loc.clone().add(fx * 1.2, 0, fz * 1.2)))
+                .put("left", blockName(loc.clone().add(-rx * 1.2, 0, -rz * 1.2)))
+                .put("right", blockName(loc.clone().add(rx * 1.2, 0, rz * 1.2)))
+                .put("above", blockName(loc.clone().add(0, 2.2, 0)));
+    }
+
+    private String blockName(Location loc) {
+        Block block = loc.getBlock();
+        return block.getType().name();
+    }
+
     private List<Player> visibleEnemies(Player p, boolean bot) {
         List<Player> result = new ArrayList<>(8);
         double maxSq = Math.pow(plugin.getRoundsConfig().getBotMaxVisionDistance(), 2);
@@ -1124,6 +1279,53 @@ public final class GameplayRecorder {
         }
         result.sort(Comparator.comparingDouble(a -> p.getEyeLocation().distanceSquared(a.getEyeLocation())));
         return result;
+    }
+
+    private HumanBehaviorStats behavior(Player player) {
+        return humanBehavior.computeIfAbsent(player.getUniqueId(), ignored -> new HumanBehaviorStats());
+    }
+
+    private void emitBehaviorProfiles() {
+        if (!settings.recordStyleProfile || behaviorProfilesEmitted) return;
+        behaviorProfilesEmitted = true;
+        long now = System.currentTimeMillis();
+        double minutes = Math.max(1.0 / 60.0, (now - roundStartMs) / 60000.0);
+        for (Map.Entry<UUID, HumanBehaviorStats> entry : humanBehavior.entrySet()) {
+            Player player = Bukkit.getPlayer(entry.getKey());
+            if (player == null || !player.isOnline() || isBot(player)) continue;
+            HumanBehaviorStats stats = entry.getValue();
+            TelemetryJson.Obj ev = base("behavior_profile", player)
+                    .put("shots", stats.shots)
+                    .put("hits", stats.hits)
+                    .put("damage_dealt", round2(stats.damageDealt))
+                    .put("damage_taken", round2(stats.damageTaken))
+                    .put("blocks", stats.blocks)
+                    .put("reloads", stats.reloads)
+                    .put("strafe_changes", stats.strafeChanges)
+                    .put("average_shot_distance", stats.averageShotDistance())
+                    .put("shots_per_minute", round2(stats.shots / minutes))
+                    .put("strafe_changes_per_minute", round2(stats.strafeChanges / minutes))
+                    .put("aim_speed_avg_deg", stats.averageAimSpeed())
+                    .put("style_hint", stats.styleHint())
+                    .put("style_confidence", stats.styleConfidence())
+                    .put("derived", true);
+            actorEvent(player, ev);
+            roundEvent(ev);
+        }
+    }
+
+    private int samplesForHz(int hz) {
+        return Math.max(1, (int) Math.round(samplesPerSecond / Math.max(1, hz)));
+    }
+
+    private boolean isHumanInCombat(Player p) {
+        for (Player other : p.getWorld().getPlayers()) {
+            if (other.equals(p) || other.isDead() || !other.isOnline()) continue;
+            if (other.getGameMode() == GameMode.SPECTATOR || other.getGameMode() == GameMode.CREATIVE) continue;
+            if (sameTeam(p, other)) continue;
+            if (p.getLocation().distanceSquared(other.getLocation()) <= 400.0) return true;
+        }
+        return false;
     }
 
     private boolean isBotInCombat(FakeBot bot, Player p) {
@@ -1606,6 +1808,61 @@ public final class GameplayRecorder {
         }
     }
 
+    private static final class HumanBehaviorStats {
+        int shots;
+        int hits;
+        int blocks;
+        int reloads;
+        int strafeChanges;
+        int movementSamples;
+        double damageDealt;
+        double damageTaken;
+        double distanceSum;
+        double aimSpeedSum;
+        double samples;
+        int lastDirX;
+        int lastDirZ;
+
+        void movement(double dx, double dz, double lookDegrees) {
+            movementSamples++;
+            samples++;
+            aimSpeedSum += lookDegrees;
+            if (Math.abs(dx) < 0.01 && Math.abs(dz) < 0.01) return;
+            int sx = dx > 0 ? 1 : -1;
+            int sz = dz > 0 ? 1 : -1;
+            if (lastDirX != 0 && lastDirZ != 0 && (sx != lastDirX || sz != lastDirZ)) {
+                strafeChanges++;
+            }
+            lastDirX = sx;
+            lastDirZ = sz;
+        }
+
+        double averageShotDistance() {
+            return shots > 0 ? Math.round((distanceSum / shots) * 100.0) / 100.0 : 0.0;
+        }
+
+        double averageAimSpeed() {
+            return movementSamples > 0 ? Math.round((aimSpeedSum / movementSamples) * 100.0) / 100.0 : 0.0;
+        }
+
+        String styleHint() {
+            if (samples < 5) return null;
+            double avgDistance = shots > 0 ? distanceSum / shots : 0.0;
+            double defenseRatio = (blocks + reloads) / (double) Math.max(1, shots);
+            double strafeRatio = strafeChanges / (double) Math.max(1, movementSamples);
+            if (avgDistance >= 16.0) return "TACTICAL_SNIPER";
+            if (defenseRatio >= 0.45 || (blocks + reloads >= 3 && shots <= 3)) return "DEFENSIVE_TURTLE";
+            if (strafeRatio >= 0.22) return "ERRATIC_BRAWLER";
+            return "AGGRESSIVE_FLANKER";
+        }
+
+        double styleConfidence() {
+            return Math.round(Math.min(1.0, samples / 30.0) * 100.0) / 100.0;
+        }
+    }
+
+    public record ShotTarget(LivingEntity entity, String source) {}
+    private record Crosshair(String kind, Entity entity, String blockType, double distance) {}
     private record Sample(double x, double y, double z, float yaw, float pitch, long timeMs,
                           long tick, double hp, boolean onGround) {}
     private record DraftInfo(List<Card> cards, long startedMs, boolean auto) {}

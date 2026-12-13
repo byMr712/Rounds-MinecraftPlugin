@@ -432,8 +432,8 @@ public class GunItem implements Listener {
             doBlock(player);
         }
 
-        org.bukkit.entity.LivingEntity shotTarget = plugin.getTelemetry().nearestVisibleTarget(player);
-        plugin.getTelemetry().onShot(player, shotTarget, ammoBefore, data.ammo, isReload,
+        com.rounds.telemetry.GameplayRecorder.ShotTarget shotTarget = plugin.getTelemetry().resolveShotTarget(player);
+        plugin.getTelemetry().onShot(player, shotTarget.entity(), shotTarget.source(), cohortId, ammoBefore, data.ammo, isReload,
                 Math.max(0.0, hpBeforeShot - player.getHealth()), configuredBulletCount,
                 String.valueOf(shootEvent.getSpread()));
         plugin.getTelemetry().onActionResult(player, "shoot", "success", "bullets=" + configuredBulletCount);

@@ -27,6 +27,12 @@ public final class TelemetrySettings {
     public final int maxQueueSize;
     public final int maxGamesKeep;
     public final int maxBotsSampledPerTick;
+    public final boolean behaviorCloning;
+    public final int humanCombatHz;
+    public final boolean recordCrosshair;
+    public final boolean recordWorldContext;
+    public final boolean recordHumanBullets;
+    public final boolean recordStyleProfile;
 
     private TelemetrySettings(FileConfiguration c) {
         this.enabled = c.getBoolean("record_players_gameplay_for_training_bots", false);
@@ -49,6 +55,12 @@ public final class TelemetrySettings {
         this.maxQueueSize = Math.max(1000, Math.min(200000, c.getInt(p + "max-queue-size", 10000)));
         this.maxGamesKeep = Math.max(1, Math.min(1000, c.getInt(p + "max-games-keep", 50)));
         this.maxBotsSampledPerTick = Math.max(1, Math.min(500, c.getInt(p + "max-bots-sampled-per-tick", 60)));
+        this.behaviorCloning = c.getBoolean(p + "behavior-cloning.enabled", true);
+        this.humanCombatHz = Math.max(10, Math.min(20, c.getInt(p + "behavior-cloning.human-combat-hz", 20)));
+        this.recordCrosshair = c.getBoolean(p + "behavior-cloning.record-crosshair", true);
+        this.recordWorldContext = c.getBoolean(p + "behavior-cloning.record-world-context", true);
+        this.recordHumanBullets = c.getBoolean(p + "behavior-cloning.record-human-bullets", true);
+        this.recordStyleProfile = c.getBoolean(p + "behavior-cloning.record-style-profile", true);
     }
 
     public static TelemetrySettings load(FileConfiguration config) {

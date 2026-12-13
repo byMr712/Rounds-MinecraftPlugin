@@ -304,6 +304,8 @@ One draft never contains two cards of the same family, even when they have diffe
 - Numeric cards such as `+2 bullets, -30% damage`, `+damage`, `+health` and `+speed` stack.
 - Unique mechanics such as explosive bullets, toxic cloud, teleport, EMP and shield do not stack because a second copy adds no new effect.
 
+The full family table and deleted-duplicate list are in `card_stackability_report.md`.
+
 ### Example Standard Card (`burst.yml`)
 ```yaml
 id: 8

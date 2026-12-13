@@ -39,7 +39,9 @@ public final class TelemetrySettings {
         this.enabled = c.getBoolean("record_players_gameplay_for_training_bots", false);
         String p = "training-recording.";
         this.recordHumans = c.getBoolean(p + "record-humans", true);
-        this.recordBots = c.getBoolean(p + "record-bots", true);
+        // Bots are intentionally excluded from recording. The field remains
+        // for compatibility with the code paths that reference it.
+        this.recordBots = false;
         this.recordObservations = c.getBoolean(p + "record-observations", true);
         this.recordBotCandidates = c.getBoolean(p + "record-bot-candidates", true);
         this.recordP1Events = c.getBoolean(p + "record-p1-events", true);

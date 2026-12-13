@@ -11,23 +11,19 @@ language: EN_en
 # DEVELOPER TELEMETRY (DISABLED BY DEFAULT)
 # ==============================================================================
 # Record gameplay of real players for offline bot training.
-# Real players are the target dataset; bots are only a comparison baseline.
+# Real players are the only recorded dataset; bots are never recorded.
 # No chat, IP addresses, passwords or credentials are recorded.
 # Enabling this may consume significant disk space. Keep it disabled on public servers.
 record_players_gameplay_for_training_bots: false
 
 training-recording:
-  # Humans are the primary dataset and should stay enabled.
+  # Real players are the only recorded actors.
   record-humans: true
   sample-rate-human-hz: 10
   observation-rate-human-hz: 10
-  # Bots are a control group, not a replacement for human data.
-  record-bots: true
-  sample-rate-bot-hz: 5
-  observation-rate-bot-hz: 5
-  observation-rate-bot-combat-hz: 10
+  # Bots are never recorded, even when they participate in the match.
+  record-bots: false
   record-observations: true
-  record-bot-candidates: true
   record-p1-events: true
   record-p2-events: false
   # Behavior-cloning detail for real players. Turn off to reduce file size.
@@ -39,9 +35,6 @@ training-recording:
     record-crosshair: true
     # Record the blocks immediately around the player.
     record-world-context: true
-    # Also record the expensive 8-direction terrain/NavMesh probe for bots.
-    # Keep false for large bot games; it is primarily a baseline/debug switch.
-    record-bot-world-context: false
     # Record bullet spawns for humans even when general P2 bullets are off.
     record-human-bullets: true
     # Emit a round-level behavior profile with a derived style hint.
@@ -51,7 +44,6 @@ training-recording:
   max-games-keep: 50
   anonymize-uuids: true
   record-chat: false
-  max-bots-sampled-per-tick: 60
 
 # ==============================================================================
 # DEFAULT PLAYER STATS

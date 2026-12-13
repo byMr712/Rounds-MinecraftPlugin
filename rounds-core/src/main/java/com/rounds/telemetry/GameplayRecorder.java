@@ -70,7 +70,6 @@ public final class GameplayRecorder {
 
     private AsyncJsonlWriter rootEvents;
     private AsyncJsonlWriter roundEvents;
-    private AsyncJsonlWriter botsWriter;
     private AsyncJsonlWriter cardsWriter;
     private final Map<UUID, AsyncJsonlWriter> humanWriters = new HashMap<>();
 
@@ -78,25 +77,18 @@ public final class GameplayRecorder {
     private final Map<UUID, Set<UUID>> visibleEnemies = new HashMap<>();
     private final Map<UUID, Map<UUID, Long>> seenSince = new HashMap<>();
     private final Map<UUID, DraftInfo> drafts = new HashMap<>();
-    private final Map<UUID, String> lastTactic = new HashMap<>();
     private final Map<UUID, Map<String, Double>> lastCardScores = new HashMap<>();
     private final Map<UUID, Map<String, Integer>> lastEffectLevels = new HashMap<>();
     private final Map<UUID, HumanBehaviorStats> humanBehavior = new HashMap<>();
     private final Map<UUID, RawState> lastRaw = new HashMap<>();
     private boolean behaviorProfilesEmitted;
     private long rawInputEvents;
-    private final Map<UUID, Boolean> lastPursuing = new HashMap<>();
-    private final Map<UUID, Boolean> lastCover = new HashMap<>();
-    private final Map<UUID, Boolean> lastAmbush = new HashMap<>();
-    private final Map<UUID, BotStuckState> botStuck = new HashMap<>();
-    private final Set<UUID> personaLogged = new HashSet<>();
     private final Map<UUID, List<SoundRecord>> recentSounds = new HashMap<>();
     private final Map<UUID, Double> lastDamageDirection = new HashMap<>();
     private final Set<UUID> resolvedBullets = new HashSet<>();
     private final Map<UUID, String> actorIds = new ConcurrentHashMap<>();
     private final AtomicLong gamesRecorded = new AtomicLong();
     private final AtomicLong humanLineCount = new AtomicLong();
-    private final AtomicLong botLineCount = new AtomicLong();
 
     private BukkitTask sampler;
     private long samplerPeriodTicks = 2L;
@@ -190,12 +182,17 @@ public final class GameplayRecorder {
     public void startGame(java.util.Collection<? extends Player> participants) {
         if (!settings.enabled) return;
         if (active) endGame(null, "restart");
+        long humanCount = participants == null ? 0L
+                : participants.stream().filter(p -> p != null && !isBot(p)).count();
+        if (humanCount == 0) {
+            plugin.getLogger().info("Gameplay recording skipped: no human participants");
+            return;
+        }
         tick = 0;
         currentRound = 0;
         gameStartMs = System.currentTimeMillis();
         hasHumans = false;
         humanLineCount.set(0);
-        botLineCount.set(0);
         String stamp = new SimpleDateFormat("yyyy-MM-dd_HH-mm-ss", Locale.ROOT).format(new Date(gameStartMs));
         gameId = "game_" + stamp;
         gameDir = uniqueDir(rootDir, gameId);
@@ -213,11 +210,11 @@ public final class GameplayRecorder {
         writeDirect(new File(gameDir, "meta.json"), meta.json());
         TelemetryJson.Obj start = base("game_start", null)
                 .put("participants", participantList(participants))
-                .put("player_count", participants.size())
+                .put("player_count", humanCount)
                 .put("plugin_version", plugin.getDescription().getVersion())
                 .put("server", Bukkit.getName() + " " + Bukkit.getVersion())
                 .put("anonymize_uuids", settings.anonymizeUuids)
-                .put("record_bots", settings.recordBots);
+                .put("record_bots", false);
         gameEvent(start);
         plugin.getLogger().info("Gameplay recording started: " + gameDir.getName());
     }
@@ -276,22 +273,15 @@ public final class GameplayRecorder {
         visibleEnemies.clear();
         seenSince.clear();
         drafts.clear();
-        lastTactic.clear();
         lastCardScores.clear();
         lastEffectLevels.clear();
         humanBehavior.clear();
         lastRaw.clear();
         behaviorProfilesEmitted = false;
         rawInputEvents = 0;
-        lastPursuing.clear();
-        lastCover.clear();
-        lastAmbush.clear();
-        botStuck.clear();
-        personaLogged.clear();
         recentSounds.clear();
         lastDamageDirection.clear();
 
-        botsWriter = newWriter(new File(roundDir, "bots.jsonl"), settings.maxQueueSize);
         cardsWriter = newWriter(new File(roundDir, "cards.jsonl"), settings.maxQueueSize);
         roundEvents = newWriter(new File(roundDir, "events.jsonl"), settings.maxQueueSize);
     }
@@ -714,7 +704,7 @@ public final class GameplayRecorder {
     }
 
     public void onTacticChange(FakeBot bot, String from, String to, String reason) {
-        if (!active || bot == null || !settings.recordP1Events) return;
+        if (!active || !settings.recordBots || bot == null || !settings.recordP1Events) return;
         Player p = bot.getBukkitPlayer();
         if (p == null) return;
         TelemetryJson.Obj ev = base("tactic_change", p)
@@ -728,7 +718,7 @@ public final class GameplayRecorder {
     }
 
     public void onThreatDetected(FakeBot bot, Location origin, String kind, double distance) {
-        if (!active || bot == null || !settings.recordP1Events) return;
+        if (!active || !settings.recordBots || bot == null || !settings.recordP1Events) return;
         Player p = bot.getBukkitPlayer();
         if (p == null || origin == null) return;
         TelemetryJson.Obj ev = base("threat_detected", p)
@@ -769,7 +759,7 @@ public final class GameplayRecorder {
     }
 
     public long totalWritten() {
-        long n = humanLineCount.get() + botLineCount.get();
+        long n = humanLineCount.get();
         if (rootEvents != null) n += rootEvents.getWritten();
         if (cardsWriter != null) n += cardsWriter.getWritten();
         if (roundEvents != null) n += roundEvents.getWritten();
@@ -780,7 +770,6 @@ public final class GameplayRecorder {
         long n = 0L;
         if (rootEvents != null) n += rootEvents.getDropped();
         if (roundEvents != null) n += roundEvents.getDropped();
-        if (botsWriter != null) n += botsWriter.getDropped();
         if (cardsWriter != null) n += cardsWriter.getDropped();
         for (AsyncJsonlWriter w : humanWriters.values()) n += w.getDropped();
         return n;
@@ -809,23 +798,7 @@ public final class GameplayRecorder {
                 boolean combat = settings.behaviorCloning && isHumanInCombat(p);
                 int every = combat ? combatEvery : normalEvery;
                 if (tick % every != 0) continue;
-                sampleActor(p, false, now);
-            }
-        }
-
-        if (settings.recordBots) {
-            int sampled = 0;
-            for (FakeBot bot : plugin.getBotManager().getBots()) {
-                if (sampled >= settings.maxBotsSampledPerTick) break;
-                Player p = bot.getBukkitPlayer();
-                if (p == null || !p.isOnline() || p.isDead() || p.getGameMode() == GameMode.SPECTATOR) continue;
-                boolean combat = isBotInCombat(bot, p);
-                int rate = combat ? settings.observationRateBotCombatHz : settings.observationRateBotHz;
-                int interval = samplesForHz(rate);
-                if (plugin.getBotManager().getBots().size() > 100 && !combat) interval = Math.max(interval, samplesForHz(1));
-                if (tick % interval != 0) continue;
-                sampleActor(p, true, now);
-                sampled++;
+                sampleActor(p, now);
             }
         }
 
@@ -835,14 +808,14 @@ public final class GameplayRecorder {
         }
     }
 
-    private void sampleActor(Player p, boolean bot, long now) {
+    private void sampleActor(Player p, long now) {
         PlayerData data = data(p);
         Location loc = p.getLocation();
         Sample prev = lastSample.get(p.getUniqueId());
         boolean hasPrevious = prev != null && prev.tick > 0;
 
         TelemetryJson.Obj state = stateObject(p, data, loc);
-        if (hasPrevious && (!bot || tick % 10 == 0)) {
+        if (hasPrevious) {
             double dtSec = Math.max(0.05, (now - prev.timeMs) / 1000.0);
             double dx = loc.getX() - prev.x;
             double dz = loc.getZ() - prev.z;
@@ -850,21 +823,12 @@ public final class GameplayRecorder {
             double speed = dist / dtSec;
             double dyaw = normalizeAngle(loc.getYaw() - prev.yaw);
             double dpitch = normalizeAngle(loc.getPitch() - prev.pitch);
-            if (!bot) {
-                behavior(p).movement(dx, dz, Math.abs(dyaw) + Math.abs(dpitch));
-            }
+            behavior(p).movement(dx, dz, Math.abs(dyaw) + Math.abs(dpitch));
             state.put("vx", round2(dx / dtSec)).put("vz", round2(dz / dtSec));
             double intentX = dx;
             double intentZ = dz;
-            if (bot) {
-                FakeBot fb = botByPlayer(p);
-                if (fb != null) {
-                    intentX = fb.getCurrentMoveX();
-                    intentZ = fb.getCurrentMoveZ();
-                }
-            }
             TelemetryJson.Obj move = base("move_intent", p)
-                    .put("input_inferred", !bot)
+                    .put("input_inferred", true)
                     .put("dx", round2(intentX))
                     .put("dz", round2(intentZ))
                     .put("distance", round2(dist))
@@ -874,10 +838,10 @@ public final class GameplayRecorder {
                     .put("sprinting", p.isSprinting())
                     .put("sneaking", p.isSneaking())
                     .put("on_ground", p.isOnGround())
-                    .put("source", bot ? "bot_intent" : "observed_position");
+                    .put("source", "observed_position");
             actorEvent(p, move);
             TelemetryJson.Obj look = base("look_delta", p)
-                    .put("input_inferred", !bot)
+                    .put("input_inferred", true)
                     .put("dyaw", round2(dyaw))
                     .put("dpitch", round2(dpitch))
                     .put("angular_speed_deg_s", round2((Math.abs(dyaw) + Math.abs(dpitch)) / dtSec));
@@ -918,19 +882,15 @@ public final class GameplayRecorder {
             }
         }
 
-        boolean decisionTick = bot && tick % Math.max(1, (int) Math.round(samplesPerSecond)) == 0;
-        boolean humanCombatDetail = !bot && settings.behaviorCloning && isHumanInCombat(p);
+        boolean humanCombatDetail = settings.behaviorCloning && isHumanInCombat(p);
         int humanObsHz = humanCombatDetail
                 ? Math.max(settings.observationRateHumanHz, settings.humanCombatHz)
                 : settings.observationRateHumanHz;
-        boolean observe = settings.recordObservations && (bot
-                ? tick % samplesForHz(isBotInCombat(botByPlayer(p), p)
-                        ? settings.observationRateBotCombatHz : settings.observationRateBotHz) == 0
-                : tick % samplesForHz(humanObsHz) == 0);
-        List<Player> visible = (observe || decisionTick) ? visibleEnemies(p, bot) : List.of();
+        boolean observe = settings.recordObservations && tick % samplesForHz(humanObsHz) == 0;
+        List<Player> visible = observe ? visibleEnemies(p, false) : List.of();
         if (observe) {
             Crosshair crosshair = settings.recordCrosshair ? resolveCrosshair(p) : null;
-            TelemetryJson.Obj obs = observationObject(p, bot, visible, crosshair);
+            TelemetryJson.Obj obs = observationObject(p, false, visible, crosshair);
             actorEvent(p, obs);
             trackVisibility(p, visible, now);
             Player nearest = nearest(visible, p);
@@ -970,108 +930,8 @@ public final class GameplayRecorder {
             }
         }
 
-        if (bot) {
-            FakeBot fb = botByPlayer(p);
-            if (fb != null) {
-                sampleBotExtras(fb, p, data, visible, now);
-            }
-        }
-
         lastSample.put(p.getUniqueId(), new Sample(loc.getX(), loc.getY(), loc.getZ(),
                 loc.getYaw(), loc.getPitch(), now, tick, p.getHealth(), p.isOnGround()));
-    }
-
-    private void sampleBotExtras(FakeBot bot, Player p, PlayerData data, List<Player> visible, long now) {
-        BotAI ai = bot.getAi();
-        if (ai == null) return;
-        if (personaLogged.add(p.getUniqueId())) {
-            actorEvent(p, base("bot_persona", p)
-                    .put("level", bot.getLevel())
-                    .put("playstyle", bot.getPlaystyle().name())
-                    .put("aim_multiplier", round2(bot.getPersonaAimMultiplier()))
-                    .put("reaction_multiplier", round2(bot.getPersonaReactionMultiplier()))
-                    .put("strafe_multiplier", round2(bot.getPersonaStrafeMultiplier())));
-        }
-        String tactic = ai.getActiveTactic() != null ? ai.getActiveTactic().name() : "NONE";
-        String previousTactic = lastTactic.put(p.getUniqueId(), tactic);
-
-        boolean pursuing = ai.isPursuing();
-        Boolean prevPursuing = lastPursuing.put(p.getUniqueId(), pursuing);
-        boolean covering = ai.isSeekingCover();
-        Boolean prevCover = lastCover.put(p.getUniqueId(), covering);
-        if (prevCover != null && prevCover != covering) {
-            roundEvent(base(covering ? "cover_enter" : "cover_exit", p)
-                    .put("cover", locationList(ai.getCoverLocation()))
-                    .put("distance", bot.getBukkitPlayer() != null && ai.getCurrentTarget() != null
-                            ? round2(p.getLocation().distance(ai.getCurrentTarget().getLocation())) : 0.0));
-        }
-        boolean ambushing = ai.isAmbushing();
-        Boolean prevAmbush = lastAmbush.put(p.getUniqueId(), ambushing);
-        if (prevAmbush != null && prevAmbush != ambushing) {
-            roundEvent(base(ambushing ? "ambush_start" : "ambush_end", p)
-                    .put("position", locationList(p.getLocation())));
-        }
-
-        // A compact decision snapshot every second or immediately after a tactic change.
-        if (tick % 10 == 0 || (previousTactic != null && !previousTactic.equals(tactic))) {
-            LivingEntity target = ai.getCurrentTarget();
-            List<Player> decisionVisible = visible.isEmpty() ? visibleEnemies(p, true) : visible;
-            TelemetryJson.Obj decision = base("bot_decision", p)
-                    .put("level", bot.getLevel())
-                    .put("playstyle", bot.getPlaystyle().name())
-                    .put("tactic", tactic)
-                    .put("target", target != null ? actorId(target) : null)
-                    .put("distance", target != null ? round2(p.getLocation().distance(target.getLocation())) : 0.0)
-                    .put("reaction_ticks", ai.getReactionTicks())
-                    .put("shoot_cooldown", ai.getShootCooldown())
-                    .put("is_pursuing", pursuing)
-                    .put("is_ambushing", ambushing)
-                    .put("is_seeking_cover", covering)
-                    .put("lod", ai.getLodLevel())
-                    .put("visible_enemies", decisionVisible.size())
-                    .put("decision", tactic.toLowerCase(Locale.ROOT));
-            actorEvent(p, decision);
-            if (settings.recordBotCandidates) {
-                TelemetryJson.Obj targets = base("bot_target_candidates", p)
-                        .put("candidates", candidateList(p, decisionVisible, target))
-                        .put("chosen", target != null ? actorId(target) : null)
-                        .put("reason", target != null ? "current_target" : "none_visible")
-                        .put("derived", true);
-                actorEvent(p, targets);
-                TelemetryJson.Obj actions = base("bot_action_candidates", p)
-                        .put("candidates", actionCandidates(data, tactic))
-                        .put("chosen", tactic.toLowerCase(Locale.ROOT))
-                        .put("reason", "tactic_state")
-                        .put("derived", true);
-                actorEvent(p, actions);
-            }
-        }
-
-        // Navigation health: position stagnation is a cheap stuck detector.
-        BotStuckState stuck = botStuck.computeIfAbsent(p.getUniqueId(), k -> new BotStuckState());
-        double moved = stuck.lastX == Double.NaN ? 0 : p.getLocation().distanceSquared(
-                new Location(p.getWorld(), stuck.lastX, stuck.lastY, stuck.lastZ));
-        boolean wasStuck = stuck.stillTicks >= 40;
-        if (moved < 0.04) stuck.stillTicks += 2; else stuck.stillTicks = 0;
-        if (wasStuck && moved >= 0.04) {
-            actorEvent(p, base("bot_unstuck", p).put("position", locationList(p.getLocation())));
-        }
-        stuck.lastX = p.getLocation().getX();
-        stuck.lastY = p.getLocation().getY();
-        stuck.lastZ = p.getLocation().getZ();
-        if (stuck.stillTicks >= 40 && tick % 10 == 0) {
-            TelemetryJson.Obj nav = base("bot_stuck", p)
-                    .put("still_ticks", stuck.stillTicks)
-                    .put("target", ai.getCurrentTarget() != null ? actorId(ai.getCurrentTarget()) : null)
-                    .put("tactic", tactic);
-            actorEvent(p, nav);
-        }
-        if (prevPursuing != null && prevPursuing != pursuing) {
-            TelemetryJson.Obj nav = base("navigation", p)
-                    .put("pursuing", pursuing)
-                    .put("has_last_known_target", ai.getLastKnownTargetLoc() != null);
-            actorEvent(p, nav);
-        }
     }
 
     public ShotTarget resolveShotTarget(Player player) {
@@ -1608,23 +1468,22 @@ public final class GameplayRecorder {
     }
 
     private void actorEvent(Player actor, TelemetryJson.Obj event) {
-        if (!active || event == null) return;
-        boolean bot = isBot(actor);
-        if (bot ? !settings.recordBots : !settings.recordHumans) return;
-        AsyncJsonlWriter writer = bot ? botsWriter : humanWriter(actor);
+        if (!active || event == null || isBot(actor) || !settings.recordHumans) return;
+        AsyncJsonlWriter writer = humanWriter(actor);
         if (writer != null) {
             writer.write(event.json());
-            if (bot) botLineCount.incrementAndGet();
-            else humanLineCount.incrementAndGet();
+            humanLineCount.incrementAndGet();
         }
-        if (!bot) hasHumans = true;
+        hasHumans = true;
     }
 
     private void cardEvent(Player actor, TelemetryJson.Obj event) {
+        if (event == null || Boolean.TRUE.equals(event.values().get("bot"))) return;
         if (cardsWriter != null) cardsWriter.write(event.json());
     }
 
     private void roundEvent(TelemetryJson.Obj event) {
+        if (event == null || Boolean.TRUE.equals(event.values().get("bot"))) return;
         if (roundEvents != null) roundEvents.write(event.json());
     }
 
@@ -1659,7 +1518,6 @@ public final class GameplayRecorder {
 
     private void closeRoundWriters(boolean wait) {
         if (roundEvents != null) { if (wait) roundEvents.closeAndWait(1500L); else roundEvents.close(); roundEvents = null; }
-        if (botsWriter != null) { if (wait) botsWriter.closeAndWait(1500L); else botsWriter.close(); botsWriter = null; }
         if (cardsWriter != null) { if (wait) cardsWriter.closeAndWait(1500L); else cardsWriter.close(); cardsWriter = null; }
         for (AsyncJsonlWriter w : humanWriters.values()) {
             if (wait) w.closeAndWait(1500L); else w.close();
@@ -1669,7 +1527,7 @@ public final class GameplayRecorder {
 
     private void writeDeckSnapshots() {
         for (Player p : Bukkit.getOnlinePlayers()) {
-            if (isBot(p) ? !settings.recordBots : !settings.recordHumans) continue;
+            if (isBot(p) || !settings.recordHumans) continue;
             PlayerData d = data(p);
             if (d == null || d.getOwnedCards().isEmpty()) continue;
             TelemetryJson.Obj ev = base("deck_snapshot", p).put("cards", new ArrayList<>(d.getOwnedCards()));
@@ -1703,7 +1561,6 @@ public final class GameplayRecorder {
     private void writeSummary(String winner, String reason) {
         if (gameDir == null) return;
         long humanLines = humanLineCount.get();
-        long botLines = botLineCount.get();
         TelemetryJson.Obj summary = TelemetryJson.obj()
                 .put("schema", SCHEMA)
                 .put("game", gameId)
@@ -1714,7 +1571,7 @@ public final class GameplayRecorder {
                 .put("debug_only", !hasHumans)
                 .put("duration_ms", Math.max(0L, System.currentTimeMillis() - gameStartMs))
                 .put("human_lines", humanLines)
-                .put("bot_lines", botLines)
+                .put("bot_lines", 0)
                 .put("raw_input_events", rawInputEvents)
                 .put("input_taps", plugin.getInputCapture() != null
                         ? plugin.getInputCapture().stats().taps() : 0)
@@ -1761,12 +1618,12 @@ public final class GameplayRecorder {
         List<Object> list = new ArrayList<>();
         if (participants == null) return list;
         for (Player p : participants) {
-            boolean bot = isBot(p);
-            if (!bot) hasHumans = true;
+            if (isBot(p)) continue;
+            hasHumans = true;
             list.add(TelemetryJson.obj()
                     .put("id", actorId(p))
                     .put("name", sanitize(p.getName()))
-                    .put("bot", bot)
+                    .put("bot", false)
                     .put("team", teamName(p))
                     .put("uuid", settings.anonymizeUuids ? null : p.getUniqueId().toString()));
         }
@@ -2136,8 +1993,4 @@ public final class GameplayRecorder {
     private record RawState(long nanoTime, double x, double y, double z, float yaw, float pitch) {}
     private record DraftInfo(List<Card> cards, long startedMs, boolean auto) {}
     private record SoundRecord(String kind, double direction, double distance, long timeMs) {}
-    private static final class BotStuckState {
-        double lastX = Double.NaN, lastY = Double.NaN, lastZ = Double.NaN;
-        int stillTicks;
-    }
 }

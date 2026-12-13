@@ -14,7 +14,7 @@ class TelemetrySettingsTest {
         assertFalse(settings.enabled);
         assertFalse(settings.recordP2Events);
         assertTrue(settings.recordHumans);
-        assertTrue(settings.recordBots);
+        assertFalse(settings.recordBots);
     }
 
     @Test

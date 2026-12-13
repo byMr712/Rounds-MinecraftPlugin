@@ -21,9 +21,10 @@ library except `train_card_model.py`, which optionally uses scikit-learn.
 
 ## Human-first rule
 
-The training target is human rows (`bot: false`). Bot rows are a baseline for
-comparison. `export_dataset.py` excludes bots by default; pass `--include-bots`
-only for diagnostics.
+The training target is human rows (`bot: false`). Bots are not written by the
+plugin, so there are no bot rows to compare. `export_dataset.py` still accepts
+`--include-bots` for compatibility with old recordings, but current telemetry
+contains humans only.
 
 ## Examples
 

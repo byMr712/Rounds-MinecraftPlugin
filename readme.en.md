@@ -898,11 +898,11 @@ playerlist-objective:
 Version 2.3 adds an opt-in gameplay telemetry pipeline for offline bot analysis. It is disabled by default and intended for the plugin author.
 
 - Master switch: `record_players_gameplay_for_training_bots: false` in `config.yml`.
-- Real players are the primary dataset. Bots are recorded as a comparison baseline.
+- Real players are the only recorded actors. Bots are never recorded and never enter the dataset.
 - No chat, IP addresses, passwords or network credentials are recorded. UUIDs are hashed by default.
 - Format: JSON Lines, compressed to `.jsonl.gz` when a round or game closes.
-- Layout: `record_players_gameplay_for_training_bots/game_<date>/round_N/players/`, `bots.jsonl.gz`, `cards.jsonl.gz`, `events.jsonl.gz`, plus `meta.json` and `summary.json`.
-- Rates: humans at 10 Hz normally and 20 Hz in combat when `behavior-cloning` is enabled; bots at 5 Hz (10 Hz in combat). The recorder never writes every bot on every tick.
+- Layout: `record_players_gameplay_for_training_bots/game_<date>/round_N/players/`, `cards.jsonl.gz`, `events.jsonl.gz`, plus `meta.json` and `summary.json`.
+- Rates: 10 Hz normally and 20 Hz in combat when `behavior-cloning` is enabled. Bots are not sampled at all.
 - For behavior cloning it records the crosshair target, local blocks around the player, the shot `cohort_id` and `bullet_spawn` for human bullets.
 - With `behavior-cloning` enabled, a read-only Netty tap captures inbound movement/look packets. It writes `input_raw` with exact angles, packet arrival time and deltas. This is the maximum precision a server can observe: the vanilla client sends movement about 20 times per second, but packets arrive between ticks and preserve their real timing.
 - For humans it also writes an 8-direction terrain probe (`terrain`) and a NavMesh slice (`navmesh`): walls, drops, cover, nearest node and position inside the zone.

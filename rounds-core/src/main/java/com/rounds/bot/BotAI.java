@@ -67,6 +67,11 @@ public class BotAI extends BukkitRunnable {
     private int tacticalJumpCooldown = 0;
     private int coverSearchCooldown = 0;
     private int coverSeekTicks = 0;
+    private int holdTicks = 0;
+    private int holdCooldown = 0;
+    private int coverCacheTicks = 0;
+    private double coverNodes8m = 0.0;
+    private double nearestCoverM = 16.0;
 
     // Realistic Vision and Pursuit Tracking (No wallhacks)
     private LivingEntity currentTarget = null;
@@ -400,6 +405,9 @@ public class BotAI extends BukkitRunnable {
         this.ambushTicks = 0;
         this.ambushAimYaw = 0f;
         this.coverLoc = null;
+        this.holdTicks = 0;
+        this.holdCooldown = 0;
+        this.coverCacheTicks = 0;
 
         // Clear unique per-round exploration, gaps, and routing map
         this.visitedTerritory.clear();
@@ -1191,10 +1199,36 @@ public class BotAI extends BukkitRunnable {
         }
 
         // Tactical combat jumping (dodging bullet fire while strafing/moving, realistic cooldown)
-        updateTactic(tactic, "combat_state");
-
         LearnedBehavior learned = bot.getPlugin() != null ? bot.getPlugin().getLearnedBehavior() : null;
         LearnedBehavior.MovementSuggestion learnedMove = learnedMovement(learned, player, data, healthRatio, dist3D);
+        LearnedBehavior.GoalSuggestion learnedGoal = learnedGoals(learned, player, data, healthRatio, dist3D);
+
+        if (holdCooldown > 0) holdCooldown--;
+        if (tactic != CombatTactic.STRAFE && tactic != CombatTactic.BALANCED) holdTicks = 0;
+        if (learnedGoal != null && learned != null && tactic == CombatTactic.STRAFE && !attemptSawRush
+                && learned.hasHoldGoal() && holdCooldown <= 0 && bot.isOnGround()
+                && learnedGoal.holdProbability() >= learned.getGoalHoldThreshold()) {
+            holdTicks = 8 + ThreadLocalRandom.current().nextInt(9);
+            holdCooldown = 80 + ThreadLocalRandom.current().nextInt(80);
+        }
+        if (learnedGoal != null && learned != null && learned.hasRetreatGoal() && !isSeekingCover
+                && !attemptSawRush && healthRatio < 0.65 && coverSearchCooldown <= 0
+                && learnedGoal.retreatProbability() >= learned.getGoalRetreatThreshold()) {
+            Location cover = findCoverLocation(player, p2Loc);
+            if (cover != null) {
+                coverLoc = cover;
+                isSeekingCover = true;
+                coverSeekTicks = 0;
+            } else {
+                coverSearchCooldown = 40;
+            }
+            if (tactic == CombatTactic.STRAFE || tactic == CombatTactic.SNIPE) {
+                tactic = CombatTactic.RETREAT;
+            }
+        }
+
+        updateTactic(tactic, "combat_state");
+
         double jumpChance = profile.tacticalJumpChance;
         if (learnedMove != null && learned != null && learned.hasLearnedJump()) {
             jumpChance = Math.max(jumpChance, Math.min(0.08, learnedMove.jumpProbability()));
@@ -1279,10 +1313,15 @@ public class BotAI extends BukkitRunnable {
                     }
                 }
                 case STRAFE, BALANCED -> {
-                    double strafeX = p1_x * (currentStrafeVal * strafeSpeed) + u1_x * (0.03 * speedMult);
-                    double strafeZ = p1_z * (currentStrafeVal * strafeSpeed) + u1_z * (0.03 * speedMult);
-                    double[] blended = blendLearnedMovement(learned, learnedMove, player, strafeX, strafeZ, speedMult);
-                    moveCombatRel(blended[0], blended[1]);
+                    if (holdTicks > 0) {
+                        holdTicks--;
+                        moveCombatRel(0.0, 0.0);
+                    } else {
+                        double strafeX = p1_x * (currentStrafeVal * strafeSpeed) + u1_x * (0.03 * speedMult);
+                        double strafeZ = p1_z * (currentStrafeVal * strafeSpeed) + u1_z * (0.03 * speedMult);
+                        double[] blended = blendLearnedMovement(learned, learnedMove, player, strafeX, strafeZ, speedMult);
+                        moveCombatRel(blended[0], blended[1]);
+                    }
                     bot.aimAtEntity(target, p2Loc, turnSpeed, aimInaccuracy);
                     if (shootCooldown <= 0 && canShootAtTarget && reactionTicks <= 0) {
                         bot.shoot();
@@ -1383,6 +1422,55 @@ public class BotAI extends BukkitRunnable {
             bot.block();
             return;
         }
+    }
+
+    private LearnedBehavior.GoalSuggestion learnedGoals(LearnedBehavior learned, Player player,
+                                                        PlayerData data, double healthRatio,
+                                                        double dist3D) {
+        if (learned == null || !learned.hasGoals()) return null;
+        updateCoverCache(player);
+        double ammoRatio = (data != null && data.maxAmmo > 0) ? data.ammo / data.maxAmmo : 1.0;
+        boolean reloading = com.rounds.item.GunItem.isReloading(player.getUniqueId());
+        boolean underFire = lastAttackedTime > 0
+                && System.currentTimeMillis() - lastAttackedTime <= 1000;
+        Location loc = player.getLocation();
+        boolean inside = true;
+        double edge = 20.0;
+        com.rounds.blocks.BlockStorage.ZoneBounds bounds =
+                bot.getPlugin() != null ? bot.getPlugin().getGameManager().getCurrentZoneBounds() : null;
+        if (bounds != null) {
+            inside = bounds.contains(loc);
+            edge = Math.max(0.0, Math.min(Math.min(loc.getX() - bounds.minX, bounds.maxX - loc.getX()),
+                    Math.min(loc.getZ() - bounds.minZ, bounds.maxZ - loc.getZ())));
+        }
+        return learned.suggestGoals(healthRatio, ammoRatio, dist3D, underFire, bot.isOnGround(),
+                data != null && data.shieldActive, reloading, inside, edge,
+                coverNodes8m, nearestCoverM, getPlaystyle().name());
+    }
+
+    private void updateCoverCache(Player player) {
+        if (coverCacheTicks > 0) {
+            coverCacheTicks--;
+            return;
+        }
+        coverCacheTicks = 20;
+        ArenaNavMesh mesh = bot.getPlugin() != null && bot.getPlugin().getBotManager() != null
+                ? bot.getPlugin().getBotManager().getNavMesh() : null;
+        if (mesh == null || mesh.isEmpty()) {
+            coverNodes8m = 0.0;
+            nearestCoverM = 16.0;
+            return;
+        }
+        Location loc = player.getLocation();
+        int count = 0;
+        double nearest = 99.0;
+        for (ArenaNavMesh.NavNode node : mesh.getCoverNodes()) {
+            double distance = Math.sqrt(node.distanceSquared(loc));
+            if (distance <= 8.0) count++;
+            if (distance < nearest) nearest = distance;
+        }
+        coverNodes8m = count;
+        nearestCoverM = nearest < 99.0 ? Math.min(16.0, nearest) : 16.0;
     }
 
     private LearnedBehavior.MovementSuggestion learnedMovement(LearnedBehavior learned, Player player,

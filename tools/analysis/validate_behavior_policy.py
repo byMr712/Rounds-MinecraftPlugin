@@ -26,6 +26,13 @@ MOVEMENT_FEATURES = [
     "style_tactical_sniper", "style_defensive_turtle", "style_erratic_brawler",
 ]
 
+GOAL_FEATURES = [
+    "bias", "hp_ratio", "ammo_ratio", "enemy_distance", "under_fire",
+    "on_ground", "shield_active", "reloading", "inside_zone", "edge_distance",
+    "cover_nodes_8m", "nearest_cover_m", "style_aggressive_flanker",
+    "style_tactical_sniper", "style_defensive_turtle", "style_erratic_brawler",
+]
+
 
 def check_weights(errors: list[str], label: str, values, expected: int) -> None:
     if not isinstance(values, list):
@@ -105,6 +112,22 @@ def main() -> int:
         for name, weights in (movement.get("styles") or {}).items():
             check_movement_weights(f"movement.styles.{name}", weights)
 
+    goals = policy.get("goals") or {}
+    if goals:
+        if goals.get("features") != GOAL_FEATURES:
+            errors.append("goals.features do not match LearnedBehavior.GOAL_FEATURES")
+        normalization = goals.get("normalization") or {}
+        check_weights(errors, "goals.normalization.mean", normalization.get("mean"), len(GOAL_FEATURES))
+        check_weights(errors, "goals.normalization.std", normalization.get("std"), len(GOAL_FEATURES))
+        check_weights(errors, "goals.hold_weights", goals.get("hold_weights"), len(GOAL_FEATURES))
+        check_weights(errors, "goals.retreat_weights", goals.get("retreat_weights"), len(GOAL_FEATURES))
+        for key in ("hold_threshold", "retreat_threshold"):
+            try:
+                if not 0.0 <= float(goals.get(key) or 0.0) <= 1.0:
+                    errors.append(f"goals.{key}: must be within 0..1")
+            except (TypeError, ValueError):
+                errors.append(f"goals.{key}: non-numeric")
+
     human_samples = int(policy.get("human_samples") or 0)
     if not policy.get("human_data") and not args.allow_bots_only:
         errors.append("human_data is false; pass --allow-bots-only only for a smoke test")
@@ -117,9 +140,20 @@ def main() -> int:
             print(f"  - {error}")
         return 1
     print(f"OK: {args.policy}")
+    goals_status = "none"
+    if goals:
+        goals_status = "gated"
+        if goals.get("active"):
+            modes = []
+            if goals.get("hold_active"):
+                modes.append("hold")
+            if goals.get("retreat_active"):
+                modes.append("retreat")
+            goals_status = "+".join(modes) or "gated"
     print(f"human_data={bool(policy.get('human_data'))} human_samples={human_samples} "
           f"bot_samples={policy.get('bot_samples')} styles={len(styles)} "
-          f"movement={'none' if not movement else ('active' if movement.get('active') else 'gated')}")
+          f"movement={'none' if not movement else ('active' if movement.get('active') else 'gated')} "
+          f"goals={goals_status}")
     return 0
 
 

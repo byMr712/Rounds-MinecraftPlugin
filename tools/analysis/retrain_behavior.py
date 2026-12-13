@@ -47,6 +47,7 @@ def main() -> int:
     out_dir.mkdir(parents=True, exist_ok=True)
     frames = out_dir / "behavior_frames.jsonl"
     movement_frames = out_dir / "movement_frames.jsonl"
+    goal_frames = out_dir / "goal_frames.jsonl"
     policy = out_dir / "behavior_policy.json"
     profile = out_dir / "behavior_profile.yml"
 
@@ -58,6 +59,7 @@ def main() -> int:
         return 1
     # Movement is optional: an older telemetry archive may not produce frames.
     run("build_movement_dataset.py", ["--root", str(root), "--out", str(movement_frames)])
+    run("build_goal_dataset.py", ["--root", str(root), "--out", str(goal_frames)])
 
     train_args = [
         "--frames", str(frames),
@@ -69,6 +71,8 @@ def main() -> int:
     ]
     if movement_frames.exists() and movement_frames.stat().st_size > 0:
         train_args += ["--movement-frames", str(movement_frames)]
+    if goal_frames.exists() and goal_frames.stat().st_size > 0:
+        train_args += ["--goal-frames", str(goal_frames)]
 
     if run("train_behavior_model.py", train_args):
         print("training failed")

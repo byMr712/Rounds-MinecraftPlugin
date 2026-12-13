@@ -63,6 +63,26 @@ public final class LearnedBehavior {
     };
     private static final int MOVEMENT_FEATURE_COUNT = MOVEMENT_FEATURES.length;
 
+    public static final String[] GOAL_FEATURES = {
+            "bias",
+            "hp_ratio",
+            "ammo_ratio",
+            "enemy_distance",
+            "under_fire",
+            "on_ground",
+            "shield_active",
+            "reloading",
+            "inside_zone",
+            "edge_distance",
+            "cover_nodes_8m",
+            "nearest_cover_m",
+            "style_aggressive_flanker",
+            "style_tactical_sniper",
+            "style_defensive_turtle",
+            "style_erratic_brawler"
+    };
+    private static final int GOAL_FEATURE_COUNT = GOAL_FEATURES.length;
+
     private static final String[] STYLES = {
             "AGGRESSIVE_FLANKER", "TACTICAL_SNIPER", "DEFENSIVE_TURTLE", "ERRATIC_BRAWLER"
     };
@@ -71,10 +91,12 @@ public final class LearnedBehavior {
     private final Map<String, Model> styles = new ConcurrentHashMap<>();
     private volatile Model global;
     private volatile MovementModel movement;
+    private volatile GoalModel goals;
     private volatile boolean movementActive;
     private volatile boolean jumpActive;
     private volatile boolean enableMovement = true;
     private volatile double movementBlend = 0.25;
+    private volatile boolean enableGoals = true;
     private volatile boolean enabled;
     private volatile boolean loaded;
     private volatile boolean humanData;
@@ -123,6 +145,7 @@ public final class LearnedBehavior {
         aimNoiseScale = clamp(config.getDouble("bots.learned-behavior.aim-noise-scale", 0.25), 0.0, 3.0);
         movementBlend = clamp(config.getDouble("bots.learned-behavior.movement-blend", 0.25), 0.0, 1.0);
         enableMovement = config.getBoolean("bots.learned-behavior.apply-movement", true);
+        enableGoals = config.getBoolean("bots.learned-behavior.apply-goals", true);
         blend = clamp(config.getDouble("bots.learned-behavior.blend", 0.35), 0.0, 1.0);
         maxTurnDeg = clamp(config.getDouble("bots.learned-behavior.max-turn-deg", 30.0), 1.0, 90.0);
         modelPath = config.getString("bots.learned-behavior.file", "behavior/behavior_policy.json");
@@ -132,6 +155,7 @@ public final class LearnedBehavior {
         botSamples = 0;
         global = null;
         movement = null;
+        goals = null;
         movementActive = false;
         jumpActive = false;
         styles.clear();
@@ -162,6 +186,7 @@ public final class LearnedBehavior {
             movement = parseMovement(root.getAsJsonObject("movement"));
             movementActive = movement != null && movement.active && enableMovement;
             jumpActive = movement != null && movement.jumpActive && enableMovement;
+            goals = parseGoals(root.getAsJsonObject("goals"));
             styles.clear();
             if (root.has("styles")) {
                 for (Map.Entry<String, JsonElement> entry : root.getAsJsonObject("styles").entrySet()) {
@@ -231,7 +256,11 @@ public final class LearnedBehavior {
                 .append(String.format(" noise=%.2fx", aimNoiseScale))
                 .append(" move=").append(movement == null ? "none"
                         : (movementActive ? (jumpActive ? "learned" : "learned-nojump") : "gated"))
-                .append(String.format(" move-blend=%.2f", movementBlend));
+                .append(String.format(" move-blend=%.2f", movementBlend))
+                .append(" goals=").append(goals == null || !enableGoals ? "none"
+                        : (!goals.active ? "gated"
+                        : (goals.holdActive && goals.retreatActive ? "hold+retreat"
+                        : (goals.holdActive ? "hold" : (goals.retreatActive ? "retreat" : "gated")))));
         if (!loaded && lastError != null) sb.append(" error=").append(lastError);
         return sb.toString();
     }
@@ -360,8 +389,79 @@ public final class LearnedBehavior {
         return f;
     }
 
-    private double[] features(double distance, double yawErrorDeg, double pitchErrorDeg,
-                              double targetAngularSpeedDeg, boolean targetMoving,
+    public boolean hasGoals() {
+        return isActive() && goals != null && goals.active && enableGoals;
+    }
+
+    public boolean hasHoldGoal() {
+        return hasGoals() && goals.holdActive;
+    }
+
+    public boolean hasRetreatGoal() {
+        return hasGoals() && goals.retreatActive;
+    }
+
+    public double getGoalHoldThreshold() {
+        return goals != null ? goals.holdThreshold : 0.60;
+    }
+
+    public double getGoalRetreatThreshold() {
+        return goals != null ? goals.retreatThreshold : 0.65;
+    }
+
+    /**
+     * Human chances of pausing and of retreating/covering in this situation.
+     * The values are independent binary probabilities, not shares of one softmax.
+     */
+    public GoalSuggestion suggestGoals(double hpRatio, double ammoRatio, double enemyDistance,
+                                       boolean underFire, boolean onGround, boolean shieldActive,
+                                       boolean reloading, boolean insideZone, double edgeDistance,
+                                       double coverNodes8m, double nearestCoverM, String style) {
+        if (!hasGoals()) return null;
+        double[] features = goalFeatures(hpRatio, ammoRatio, enemyDistance, underFire, onGround,
+                shieldActive, reloading, insideZone, edgeDistance, coverNodes8m, nearestCoverM, style);
+        double[] normalized = new double[features.length];
+        for (int i = 0; i < features.length; i++) {
+            double m = i < goals.mean.length ? goals.mean[i] : 0.0;
+            double s = i < goals.std.length ? goals.std[i] : 1.0;
+            normalized[i] = (features[i] - m) / (s < 1e-6 ? 1.0 : s);
+        }
+        double hold = sigmoid(dot(goals.holdWeights, normalized));
+        double retreat = sigmoid(dot(goals.retreatWeights, normalized));
+        if (!Double.isFinite(hold) || !Double.isFinite(retreat)) return null;
+        return new GoalSuggestion(hold, retreat);
+    }
+
+    private double[] goalFeatures(double hpRatio, double ammoRatio, double enemyDistance,
+                                  boolean underFire, boolean onGround, boolean shieldActive,
+                                  boolean reloading, boolean insideZone, double edgeDistance,
+                                  double coverNodes8m, double nearestCoverM, String style) {
+        double[] f = new double[GOAL_FEATURE_COUNT];
+        f[0] = 1.0;
+        f[1] = clamp(hpRatio, 0.0, 1.0);
+        f[2] = clamp(ammoRatio, 0.0, 1.0);
+        f[3] = clamp(enemyDistance / 32.0, 0.0, 4.0);
+        f[4] = underFire ? 1.0 : 0.0;
+        f[5] = onGround ? 1.0 : 0.0;
+        f[6] = shieldActive ? 1.0 : 0.0;
+        f[7] = reloading ? 1.0 : 0.0;
+        f[8] = insideZone ? 1.0 : 0.0;
+        f[9] = clamp(edgeDistance / 20.0, 0.0, 2.0);
+        f[10] = clamp(coverNodes8m / 4.0, 0.0, 2.0);
+        f[11] = clamp(nearestCoverM / 8.0, 0.0, 2.0);
+        String key = style != null ? style.toUpperCase() : "";
+        for (int i = 0; i < STYLES.length; i++) {
+            f[12 + i] = STYLES[i].equals(key) ? 1.0 : 0.0;
+        }
+        return f;
+    }
+
+    private static double sigmoid(double value) {
+        double z = clamp(value, -30.0, 30.0);
+        return 1.0 / (1.0 + Math.exp(-z));
+    }
+
+    private double[] features(double distance, double yawErrorDeg, double pitchErrorDeg,                              double targetAngularSpeedDeg, boolean targetMoving,
                               boolean onGround, double skillFactor, double currentAngularSpeedDeg,
                               double targetHealthRatio, String style) {
         double[] f = new double[FEATURES.length];
@@ -482,6 +582,29 @@ public final class LearnedBehavior {
         return new MovementWeights(forward, right, jump);
     }
 
+    private static GoalModel parseGoals(JsonObject object) {
+        if (object == null || !object.has("hold_weights")) return null;
+        JsonObject normalization = object.has("normalization")
+                ? object.getAsJsonObject("normalization") : new JsonObject();
+        double[] mean = readArray(normalization, "mean", GOAL_FEATURE_COUNT);
+        double[] std = readArray(normalization, "std", GOAL_FEATURE_COUNT);
+        for (int i = 0; i < std.length; i++) {
+            if (!Double.isFinite(std[i]) || std[i] < 1e-6) std[i] = 1.0;
+        }
+        double[] hold = parseWeights(object, "hold_weights", GOAL_FEATURE_COUNT);
+        double[] retreat = parseWeights(object, "retreat_weights", GOAL_FEATURE_COUNT);
+        if (hold == null || retreat == null) return null;
+        double holdThreshold = object.has("hold_threshold")
+                ? object.get("hold_threshold").getAsDouble() : 0.60;
+        double retreatThreshold = object.has("retreat_threshold")
+                ? object.get("retreat_threshold").getAsDouble() : 0.65;
+        boolean active = object.has("active") && object.get("active").getAsBoolean();
+        boolean holdActive = object.has("hold_active") && object.get("hold_active").getAsBoolean();
+        boolean retreatActive = object.has("retreat_active") && object.get("retreat_active").getAsBoolean();
+        return new GoalModel(mean, std, hold, retreat, holdThreshold, retreatThreshold,
+                active, holdActive, retreatActive);
+    }
+
     private static double[] parseWeights(JsonObject object, String key, int length) {
         if (object == null || !object.has(key) || !object.get(key).isJsonArray()) return null;
         JsonArray array = object.getAsJsonArray(key);
@@ -534,6 +657,14 @@ public final class LearnedBehavior {
     }
 
     public record MovementSuggestion(double forward, double right, double jumpProbability) {
+    }
+
+    public record GoalSuggestion(double holdProbability, double retreatProbability) {
+    }
+
+    private record GoalModel(double[] mean, double[] std, double[] holdWeights, double[] retreatWeights,
+                             double holdThreshold, double retreatThreshold,
+                             boolean active, boolean holdActive, boolean retreatActive) {
     }
 
     private record MovementWeights(double[] forward, double[] right, double[] jump) {

@@ -77,6 +77,27 @@ MOVEMENT_FEATURES = [
     "style_erratic_brawler",
 ]
 
+GOAL_FEATURES = [
+    "bias",
+    "hp_ratio",
+    "ammo_ratio",
+    "enemy_distance",
+    "under_fire",
+    "on_ground",
+    "shield_active",
+    "reloading",
+    "inside_zone",
+    "edge_distance",
+    "cover_nodes_8m",
+    "nearest_cover_m",
+    "style_aggressive_flanker",
+    "style_tactical_sniper",
+    "style_defensive_turtle",
+    "style_erratic_brawler",
+]
+
+GOALS = ["HOLD", "ADVANCE", "STRAFE", "RETREAT"]
+
 # Empirical residual quantiles preserve human heavy tails and flicks better
 # than a single Gaussian.
 QUANTILES = [0.0, 0.01, 0.05, 0.10, 0.25, 0.50, 0.75, 0.90, 0.95, 0.99, 1.0]
@@ -117,6 +138,23 @@ def load_movement_frames(path: Path) -> list[dict]:
             if not isinstance(values, list) or len(values) != len(MOVEMENT_FEATURES):
                 continue
             if labels.get("move_forward") is None or labels.get("move_right") is None:
+                continue
+            frames.append(record)
+    return frames
+
+
+def load_goal_frames(path: Path) -> list[dict]:
+    frames = []
+    with path.open("r", encoding="utf-8-sig") as handle:
+        for line in handle:
+            line = line.strip()
+            if not line:
+                continue
+            record = json.loads(line)
+            values = record.get("features")
+            if not isinstance(values, list) or len(values) != len(GOAL_FEATURES):
+                continue
+            if record.get("label") not in GOALS:
                 continue
             frames.append(record)
     return frames
@@ -470,6 +508,71 @@ def train_movement(frames: list[dict], l2: float, min_style_samples: int):
     return model, metrics
 
 
+def train_goals(frames: list[dict], l2: float):
+    """Train the two decisions the bot actually uses: pause and retreat.
+
+    A softmax over four goals collapses to the majority class on this data,
+    while independent binary heads keep usable probabilities for the rare but
+    important retreat decision.
+    """
+    if np is None or not frames:
+        return None
+    train, validation = split_by_actor(frames)
+    means, stds, train_x, validation_x = standardize(
+        [f["features"] for f in train], [f["features"] for f in validation])
+    hold_weights = logistic(train_x, [1 if f["label"] == "HOLD" else 0 for f in train], l2)
+    retreat_weights = logistic(train_x, [1 if f["label"] == "RETREAT" else 0 for f in train], l2)
+    if hold_weights is None or retreat_weights is None:
+        return None
+
+    def head_metrics(weights, label: str, threshold: float) -> dict:
+        scores = [sigmoid(dot(weights, row)) for row in validation_x]
+        truth = [1 if f["label"] == label else 0 for f in validation]
+        predicted = [1 if score >= threshold else 0 for score in scores]
+        tp = sum(1 for p, y in zip(predicted, truth) if p and y)
+        fp = sum(1 for p, y in zip(predicted, truth) if p and not y)
+        fn = sum(1 for p, y in zip(predicted, truth) if not p and y)
+        correct = sum(1 for p, y in zip(predicted, truth) if p == y)
+        precision = tp / (tp + fp) if tp + fp else 0.0
+        recall = tp / (tp + fn) if tp + fn else 0.0
+        return {
+            "threshold": threshold,
+            "accuracy": round(correct / len(truth), 4),
+            "precision": round(precision, 4),
+            "recall": round(recall, 4),
+            "share_human": round(sum(truth) / len(truth), 4),
+            "share_predicted": round(sum(predicted) / len(predicted), 4),
+            "auc": round(auc_score(scores, truth) or 0.0, 4),
+        }
+
+    hold = head_metrics(hold_weights, "HOLD", 0.60)
+    retreat = head_metrics(retreat_weights, "RETREAT", 0.65)
+    model = {
+        "features": GOAL_FEATURES,
+        "normalization": {
+            "mean": [round(float(v), 6) for v in means],
+            "std": [round(float(v), 6) for v in stds],
+        },
+        "hold_weights": [float(v) for v in hold_weights],
+        "retreat_weights": [float(v) for v in retreat_weights],
+        "hold_threshold": 0.60,
+        "retreat_threshold": 0.65,
+        "hold_active": bool(hold["auc"] >= 0.70),
+        "retreat_active": bool(retreat["auc"] >= 0.65),
+    }
+    model["active"] = model["hold_active"] or model["retreat_active"]
+    metrics = {
+        "frames": len(frames),
+        "train_frames": len(train),
+        "validation_frames": len(validation),
+        "hold": hold,
+        "retreat": retreat,
+        "active": model["active"],
+        "hold_active": model["hold_active"],
+        "retreat_active": model["retreat_active"],
+    }
+    return model, metrics
+
 def profile_stats(frames: list[dict], events: list[dict]) -> dict:
     human = [f for f in frames if not f.get("bot")]
     bot = [f for f in frames if f.get("bot")]
@@ -552,6 +655,8 @@ def main() -> int:
     parser.add_argument("--frames", required=True, type=Path)
     parser.add_argument("--movement-frames", type=Path,
                         help="movement JSONL from build_movement_dataset.py")
+    parser.add_argument("--goal-frames", type=Path,
+                        help="movement-goal JSONL from build_goal_dataset.py")
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--profile-out", type=Path)
     parser.add_argument("--l2", type=float, default=0.02)
@@ -591,6 +696,19 @@ def main() -> int:
         movement_model, movement_metrics = movement_result
         metrics["movement"] = movement_metrics
 
+    goal_model = None
+    if args.goal_frames:
+        goal_frames = load_goal_frames(args.goal_frames)
+        if not goal_frames:
+            print("ERROR: no usable goal frames", file=sys.stderr)
+            return 7
+        goal_result = train_goals(goal_frames, args.l2)
+        if goal_result is None:
+            print("ERROR: goal training failed (numpy required)", file=sys.stderr)
+            return 8
+        goal_model, goal_metrics = goal_result
+        metrics["goals"] = goal_metrics
+
     style_models = {}
     for style in STYLES:
         subset = [f for f in frames if (f.get("style") or "").upper() == style]
@@ -620,6 +738,8 @@ def main() -> int:
     }
     if movement_model is not None:
         policy["movement"] = movement_model
+    if goal_model is not None:
+        policy["goals"] = goal_model
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(json.dumps(policy, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     print(f"wrote {args.out}")

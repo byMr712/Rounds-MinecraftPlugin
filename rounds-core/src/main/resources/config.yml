@@ -199,6 +199,9 @@ bots:
     # policy passes its validation gate. 0.0 disables it.
     apply-movement: true
     movement-blend: 0.25
+    # Human hold/retreat decisions. The policy carries its own thresholds and
+    # only activates a head when its validation AUC passes.
+    apply-goals: true
     # Hard per-tick clamp for the learned aim contribution.
     max-turn-deg: 30.0
     # Never activate a model that contains only bot baseline data.

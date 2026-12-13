@@ -553,6 +553,7 @@ public final class GameplayRecorder {
 
     public void onCardOffer(Player player, List<Card> cards, boolean auto) {
         if (!active || player == null || cards == null) return;
+        if (isBot(player) ? !settings.recordBots : !settings.recordHumans) return;
         ensureDraftRound();
         if (roundDir == null) return;
         DraftInfo info = new DraftInfo(new ArrayList<>(cards), System.currentTimeMillis(), auto);
@@ -578,7 +579,7 @@ public final class GameplayRecorder {
     }
 
     public void onCardScore(FakeBot bot, List<Card> cards, double[] scores, String reason) {
-        if (!active || bot == null || cards == null || !settings.recordBotCandidates) return;
+        if (!active || bot == null || cards == null || !settings.recordBotCandidates || !settings.recordBots) return;
         Player p = bot.getBukkitPlayer();
         if (p == null) return;
         Map<String, Double> scored = new LinkedHashMap<>();
@@ -597,6 +598,7 @@ public final class GameplayRecorder {
 
     public void onCardPick(Player player, Card chosen, int slot, boolean auto, Map<String, Double> scores, String reason) {
         if (!active || player == null || chosen == null) return;
+        if (isBot(player) ? !settings.recordBots : !settings.recordHumans) return;
         DraftInfo info = drafts.remove(player.getUniqueId());
         long decisionMs = info != null ? Math.max(0L, System.currentTimeMillis() - info.startedMs) : 0L;
         List<Card> offered = info != null ? info.cards : List.of(chosen);
@@ -631,6 +633,7 @@ public final class GameplayRecorder {
 
     public void onCardHover(Player player, Card card, long hoverMs) {
         if (!active || player == null || card == null || !settings.recordP1Events) return;
+        if (isBot(player) ? !settings.recordBots : !settings.recordHumans) return;
         TelemetryJson.Obj ev = base("card_hover", player)
                 .put("card_id", card.getId())
                 .put("family", card.getFamilyId())
@@ -1195,6 +1198,7 @@ public final class GameplayRecorder {
     private void actorEvent(Player actor, TelemetryJson.Obj event) {
         if (!active || event == null) return;
         boolean bot = isBot(actor);
+        if (bot ? !settings.recordBots : !settings.recordHumans) return;
         AsyncJsonlWriter writer = bot ? botsWriter : humanWriter(actor);
         if (writer != null) {
             writer.write(event.json());
@@ -1253,6 +1257,7 @@ public final class GameplayRecorder {
 
     private void writeDeckSnapshots() {
         for (Player p : Bukkit.getOnlinePlayers()) {
+            if (isBot(p) ? !settings.recordBots : !settings.recordHumans) continue;
             PlayerData d = data(p);
             if (d == null || d.getOwnedCards().isEmpty()) continue;
             TelemetryJson.Obj ev = base("deck_snapshot", p).put("cards", new ArrayList<>(d.getOwnedCards()));

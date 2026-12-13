@@ -242,6 +242,10 @@ public class Card {
         if (!desc.isEmpty()) {
             lore.addAll(wrapText(desc, 38));
         }
+        lore.add("");
+        lore.add(CardStacking.isStackable(this)
+                ? ChatColor.GREEN + Messages.get("card.stackable")
+                : ChatColor.DARK_GRAY + Messages.get("card.unique"));
         if (withSelectHint) {
             lore.add("");
             lore.add(ChatColor.YELLOW + Messages.get("card.click-to-select"));

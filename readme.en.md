@@ -291,8 +291,18 @@ freeplay:
 ## Card System
 
 Cards are stored as individual YAML files:
-- `plugins/Rounds/cards/original/` — Built-in cards.
-- `plugins/Rounds/cards/custom/` — Custom cards.
+- `plugins/Rounds/cards/original/` - Built-in cards.
+- `plugins/Rounds/cards/custom/` - Custom cards.
+
+### Stackable and Unique Cards
+
+One draft never contains two cards of the same family, even when they have different rarities. The player sees only one version of the card.
+
+- **Stackable cards** can be received again and their numeric effect is added. The item lore says `Stackable: the effect is added again`.
+- **Unique cards** are not offered again at the same or a lower rarity after the player owns them. The item lore says `Unique card: will not be offered again`.
+- Phoenix and Second Wind stack by charges: two Phoenix cards grant two revives per round.
+- Numeric cards such as `+2 bullets, -30% damage`, `+damage`, `+health` and `+speed` stack.
+- Unique mechanics such as explosive bullets, toxic cloud, teleport, EMP and shield do not stack because a second copy adds no new effect.
 
 ### Example Standard Card (`burst.yml`)
 ```yaml

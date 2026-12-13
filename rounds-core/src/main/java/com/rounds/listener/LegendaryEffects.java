@@ -254,12 +254,15 @@ public class LegendaryEffects implements Listener {
     public static boolean tryConsumePhoenix(UUID uuid, PlayerData data) {
         if (uuid == null || data == null || data.phoenix <= 0) return false;
         if (isPendingAutoDeath(uuid)) return false;
-        if (isPhoenixUsedThisRound(uuid)) return false;
+        // phoenixUses is refreshed from the owned Phoenix card count at the
+        // start of every round. Every copy adds one charge, so two Phoenix
+        // cards mean two revives in the same round.
+        if (data.phoenixUses <= 0) return false;
+        data.phoenixUses--;
         phoenixUsedRound.put(uuid, currentRoundNumber());
         markSaved(uuid);
-        if (data.phoenixUses > 0) data.phoenixUses--;
         com.rounds.debug.DebugLog.log("CARD", "PHOENIX trigger owner=" + uuid
-                + " round=" + currentRoundNumber());
+                + " round=" + currentRoundNumber() + " remaining=" + data.phoenixUses);
         return true;
     }
 

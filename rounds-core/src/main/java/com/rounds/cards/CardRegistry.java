@@ -581,6 +581,11 @@ public class CardRegistry {
                     }
                 }
                 pool.removeIf(c -> {
+                    // Stackable families may be offered again: taking a second
+                    // Phoenix adds another revive, taking a second damage/bullet
+                    // card adds its numeric effect. Unique mechanics are hidden
+                    // once the player owns the same or a higher rarity.
+                    if (CardStacking.isStackable(c)) return false;
                     Rarity ownedRarity = highestOwned.get(c.getFamilyId());
                     return ownedRarity != null && c.getRarity().ordinal() <= ownedRarity.ordinal();
                 });

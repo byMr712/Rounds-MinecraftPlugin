@@ -146,6 +146,8 @@ card:
   show-empty: "No cards"
   timeout-kick: "You did not choose an upgrade card in {0} seconds"
   click-to-select: "Click to select"
+  stackable: "Stackable: the effect is added again"
+  unique: "Unique card: will not be offered again"
   applied: "Applied card: {0}"
   picked: "{0} picks card — {1}:"
   bonus-received: "&6You also received: {0}"

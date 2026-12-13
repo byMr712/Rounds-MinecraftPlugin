@@ -103,6 +103,12 @@ public class CardManager {
             }
         }
 
+        // API draft listeners may replace the offer. Never show two rarities of
+        // the same family in one screen: the player would see "the same card"
+        // twice and could not tell which one is the upgrade.
+        java.util.Set<Integer> offeredFamilies = new java.util.HashSet<>();
+        finalCards.removeIf(card -> card == null || !offeredFamilies.add(card.getFamilyId()));
+
         cards = finalCards;
         pendingCards.put(player.getUniqueId(), cards);
         pendingPicks.add(player.getUniqueId());
@@ -157,7 +163,7 @@ public class CardManager {
 
         PlayerData data = plugin.getPlayerDataManager().getData(player);
 
-        boolean canStack = card.getEffects().containsKey("decay") || card.getEffects().containsKey("echo");
+        boolean canStack = CardStacking.isStackable(card);
         Card existingSameFamily = null;
         if (!canStack) {
             for (int ownedId : data.getOwnedCards()) {
@@ -221,7 +227,7 @@ public class CardManager {
         if (player == null || card == null) return false;
         PlayerData data = plugin.getPlayerDataManager().getData(player);
 
-        boolean canStack = card.getEffects().containsKey("decay") || card.getEffects().containsKey("echo");
+        boolean canStack = CardStacking.isStackable(card);
         Card existingSameFamily = null;
         if (!canStack) {
             for (int ownedId : data.getOwnedCards()) {

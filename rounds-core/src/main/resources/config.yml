@@ -190,6 +190,10 @@ bots:
     file: behavior/behavior_policy.json
     # 0.0 = pure heuristics, 1.0 = pure learned aim. 0.35 is a safe blend.
     blend: 0.35
+    # Sample the learned human spread instead of always using the mean turn.
+    sample-aim: true
+    # Scale the sampled human error/variance (1.0 = trained distribution).
+    aim-noise-scale: 1.0
     # Hard per-tick clamp for the learned aim contribution.
     max-turn-deg: 30.0
     # Never activate a model that contains only bot baseline data.

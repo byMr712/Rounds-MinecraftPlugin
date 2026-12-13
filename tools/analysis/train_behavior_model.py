@@ -31,7 +31,7 @@ try:
 except ImportError:  # pragma: no cover - fallback for clean machines
     np = None
 
-from telemetry_common import iter_events, percentile
+from telemetry_common import iter_events, ks_statistic, percentile, wasserstein
 
 FEATURES = [
     "bias",
@@ -58,6 +58,10 @@ STYLES = [
     "DEFENSIVE_TURTLE",
     "ERRATIC_BRAWLER",
 ]
+
+# Empirical residual quantiles preserve human heavy tails and flicks better
+# than a single Gaussian.
+QUANTILES = [0.0, 0.01, 0.05, 0.10, 0.25, 0.50, 0.75, 0.90, 0.95, 0.99, 1.0]
 
 
 def finite(value: float, fallback: float = 0.0) -> float:
@@ -159,6 +163,11 @@ def ridge(train_x, train_y, l2: float):
     return weights
 
 
+def gaussian_nll(y, mu, log_std) -> float:
+    residual = (y - mu) / np.exp(log_std)
+    return float(np.mean(0.5 * residual * residual + log_std + 0.5 * math.log(2.0 * math.pi)))
+
+
 def logistic(train_x, train_y, l2: float, epochs: int = 800):
     if np is None:
         return None
@@ -217,22 +226,49 @@ def train_model(frames: list[dict], l2: float):
     yaw_weights = ridge(train_x, yaw, l2)
     pitch_weights = ridge(train_x, pitch, l2)
 
-    def predictions(rows):
-        return [dot(yaw_weights, row) * 180.0 for row in rows], [dot(pitch_weights, row) * 90.0 for row in rows]
+    yaw_std = pitch_std = 0.0
+    yaw_quantiles: list[float] = []
+    pitch_quantiles: list[float] = []
+    yaw_mae = pitch_mae = baseline_yaw = baseline_pitch = 0.0
+    yaw_nll = pitch_nll = 0.0
+    yaw_ks = pitch_ks = 0.0
+    yaw_wasserstein = pitch_wasserstein = 0.0
 
     if np is not None:
-        validation_yaw = [finite(f["labels"]["yaw"]) for f in validation]
-        validation_pitch = [finite(f["labels"]["pitch"]) for f in validation]
-        predicted_yaw, predicted_pitch = predictions(validation_x)
-        yaw_residuals = [(p - a) / 180.0 for p, a in zip(predicted_yaw, validation_yaw)]
-        pitch_residuals = [(p - a) / 90.0 for p, a in zip(predicted_pitch, validation_pitch)]
-        yaw_mae = statistics.fmean(abs(p - a) for p, a in zip(predicted_yaw, validation_yaw)) if validation else 0.0
-        pitch_mae = statistics.fmean(abs(p - a) for p, a in zip(predicted_pitch, validation_pitch)) if validation else 0.0
-        baseline_yaw = statistics.fmean(abs(a) for a in validation_yaw) if validation else 0.0
-        baseline_pitch = statistics.fmean(abs(a) for a in validation_pitch) if validation else 0.0
-    else:
-        yaw_mae = pitch_mae = baseline_yaw = baseline_pitch = 0.0
-        yaw_residuals = pitch_residuals = []
+        validation_yaw = np.asarray([finite(f["labels"]["yaw"]) for f in validation], dtype=np.float64)
+        validation_pitch = np.asarray([finite(f["labels"]["pitch"]) for f in validation], dtype=np.float64)
+        x_val = np.asarray(validation_x, dtype=np.float64)
+        yaw_mu = x_val @ yaw_weights
+        pitch_mu = x_val @ pitch_weights
+        predicted_yaw = yaw_mu * 180.0
+        predicted_pitch = pitch_mu * 90.0
+
+        if len(validation_yaw):
+            yaw_residuals = (validation_yaw / 180.0) - yaw_mu
+            pitch_residuals = (validation_pitch / 90.0) - pitch_mu
+            yaw_std = float(np.std(yaw_residuals))
+            pitch_std = float(np.std(pitch_residuals))
+            yaw_quantiles = [float(np.quantile(yaw_residuals, q)) for q in QUANTILES]
+            pitch_quantiles = [float(np.quantile(pitch_residuals, q)) for q in QUANTILES]
+            yaw_mae = float(np.mean(np.abs(predicted_yaw - validation_yaw)))
+            pitch_mae = float(np.mean(np.abs(predicted_pitch - validation_pitch)))
+            baseline_yaw = float(np.mean(np.abs(validation_yaw)))
+            baseline_pitch = float(np.mean(np.abs(validation_pitch)))
+            yaw_logstd = np.full_like(yaw_mu, math.log(max(1e-4, yaw_std)))
+            pitch_logstd = np.full_like(pitch_mu, math.log(max(1e-4, pitch_std)))
+            yaw_nll = gaussian_nll(validation_yaw / 180.0, yaw_mu, yaw_logstd)
+            pitch_nll = gaussian_nll(validation_pitch / 90.0, pitch_mu, pitch_logstd)
+            rng = np.random.default_rng(42)
+            if yaw_quantiles and pitch_quantiles:
+                sampled_yaw = (yaw_mu + np.interp(rng.random(len(yaw_mu)), QUANTILES, yaw_quantiles)) * 180.0
+                sampled_pitch = (pitch_mu + np.interp(rng.random(len(pitch_mu)), QUANTILES, pitch_quantiles)) * 90.0
+            else:
+                sampled_yaw = rng.normal(yaw_mu, max(1e-4, yaw_std)) * 180.0
+                sampled_pitch = rng.normal(pitch_mu, max(1e-4, pitch_std)) * 90.0
+            yaw_ks = ks_statistic(validation_yaw, sampled_yaw) or 0.0
+            pitch_ks = ks_statistic(validation_pitch, sampled_pitch) or 0.0
+            yaw_wasserstein = wasserstein(validation_yaw, sampled_yaw) or 0.0
+            pitch_wasserstein = wasserstein(validation_pitch, sampled_pitch) or 0.0
 
     shoot_labels = [int(f["labels"].get("shoot") or 0) for f in train]
     shoot_weights = logistic(train_x, shoot_labels, l2)
@@ -253,8 +289,13 @@ def train_model(frames: list[dict], l2: float):
         "aim": {
             "yaw_weights": [float(v) for v in yaw_weights],
             "pitch_weights": [float(v) for v in pitch_weights],
-            "yaw_residual_std": round(statistics.pstdev(yaw_residuals), 5) if yaw_residuals else 0.0,
-            "pitch_residual_std": round(statistics.pstdev(pitch_residuals), 5) if pitch_residuals else 0.0,
+            "distribution": "empirical" if yaw_quantiles and pitch_quantiles else "gaussian",
+            "yaw_std": round(yaw_std, 6),
+            "pitch_std": round(pitch_std, 6),
+            "yaw_quantiles": [round(v, 6) for v in yaw_quantiles],
+            "pitch_quantiles": [round(v, 6) for v in pitch_quantiles],
+            "yaw_residual_std": round(yaw_std, 6),
+            "pitch_residual_std": round(pitch_std, 6),
         },
         "shoot": {
             "weights": [float(v) for v in shoot_weights] if shoot_weights is not None else [],
@@ -265,14 +306,21 @@ def train_model(frames: list[dict], l2: float):
         "frames": len(frames),
         "train_frames": len(train),
         "validation_frames": len(validation),
-        "yaw_mae_deg": round(yaw_mae, 4),
-        "pitch_mae_deg": round(pitch_mae, 4),
-        "baseline_yaw_mae_deg": round(baseline_yaw, 4),
-        "baseline_pitch_mae_deg": round(baseline_pitch, 4),
+        "yaw_mae_deg": round(float(yaw_mae), 4),
+        "pitch_mae_deg": round(float(pitch_mae), 4),
+        "baseline_yaw_mae_deg": round(float(baseline_yaw), 4),
+        "baseline_pitch_mae_deg": round(float(baseline_pitch), 4),
+        "yaw_nll": round(float(yaw_nll), 4),
+        "pitch_nll": round(float(pitch_nll), 4),
+        "yaw_std_deg_mean": round(float(yaw_std * 180.0), 4),
+        "pitch_std_deg_mean": round(float(pitch_std * 90.0), 4),
+        "yaw_distribution_ks": round(float(yaw_ks), 4),
+        "pitch_distribution_ks": round(float(pitch_ks), 4),
+        "yaw_distribution_wasserstein": round(float(yaw_wasserstein), 4),
+        "pitch_distribution_wasserstein": round(float(pitch_wasserstein), 4),
         "shoot": shoot_metrics,
     }
     return model, means, stds, metrics
-
 
 def profile_stats(frames: list[dict], events: list[dict]) -> dict:
     human = [f for f in frames if not f.get("bot")]

@@ -56,6 +56,8 @@ public final class LearnedBehavior {
     private volatile boolean humanData;
     private volatile boolean requireHumanData = true;
     private volatile boolean applyShootProbability;
+    private volatile boolean sampleAim = true;
+    private volatile double aimNoiseScale = 1.0;
     private volatile int humanSamples;
     private volatile int botSamples;
     private volatile double blend = 0.35;
@@ -93,6 +95,8 @@ public final class LearnedBehavior {
         enabled = config.getBoolean("bots.learned-behavior.enabled", true);
         requireHumanData = config.getBoolean("bots.learned-behavior.require-human-data", true);
         applyShootProbability = config.getBoolean("bots.learned-behavior.apply-shoot-probability", false);
+        sampleAim = config.getBoolean("bots.learned-behavior.sample-aim", true);
+        aimNoiseScale = clamp(config.getDouble("bots.learned-behavior.aim-noise-scale", 1.0), 0.0, 3.0);
         blend = clamp(config.getDouble("bots.learned-behavior.blend", 0.35), 0.0, 1.0);
         maxTurnDeg = clamp(config.getDouble("bots.learned-behavior.max-turn-deg", 30.0), 1.0, 90.0);
         modelPath = config.getString("bots.learned-behavior.file", "behavior/behavior_policy.json");
@@ -213,14 +217,27 @@ public final class LearnedBehavior {
         double yaw = dot(model.yawWeights, normalize(features)) * 180.0;
         double pitch = dot(model.pitchWeights, normalize(features)) * 90.0;
         if (!Double.isFinite(yaw) || !Double.isFinite(pitch)) return null;
-        yaw = clamp(yaw, -maxTurnDeg, maxTurnDeg);
-        pitch = clamp(pitch, -maxTurnDeg * 0.7, maxTurnDeg * 0.7);
-        if (model.yawResidual > 0.0) {
+
+        if (model.empirical && sampleAim
+                && model.yawQuantiles.length >= 2 && model.pitchQuantiles.length >= 2) {
+            // Sample from the human residual distribution. Heavy tails, small
+            // corrections and occasional flicks stay in the same proportions.
+            yaw += sampleQuantile(model.yawQuantiles) * 180.0 * aimNoiseScale;
+            pitch += sampleQuantile(model.pitchQuantiles) * 90.0 * aimNoiseScale;
+        } else if (model.gaussian && sampleAim) {
+            // Gaussian fallback for policies without empirical quantiles.
+            double yawStd = model.yawStd > 0.0 ? model.yawStd * 180.0 : model.yawResidual * 180.0;
+            double pitchStd = model.pitchStd > 0.0 ? model.pitchStd * 90.0 : model.pitchResidual * 90.0;
+            yaw += ThreadLocalRandom.current().nextGaussian() * yawStd * aimNoiseScale;
+            pitch += ThreadLocalRandom.current().nextGaussian() * pitchStd * aimNoiseScale;
+        } else if (model.yawResidual > 0.0) {
+            // Legacy deterministic policies keep the old restrained jitter.
             yaw += ThreadLocalRandom.current().nextGaussian() * model.yawResidual * 0.25;
-        }
-        if (model.pitchResidual > 0.0) {
             pitch += ThreadLocalRandom.current().nextGaussian() * model.pitchResidual * 0.25;
         }
+
+        yaw = clamp(yaw, -maxTurnDeg, maxTurnDeg);
+        pitch = clamp(pitch, -maxTurnDeg * 0.7, maxTurnDeg * 0.7);
         return new AimSuggestion(yaw, pitch);
     }
 
@@ -297,6 +314,14 @@ public final class LearnedBehavior {
         JsonObject aim = object.getAsJsonObject("aim");
         double[] yaw = readWeights(aim, "yaw_weights");
         double[] pitch = readWeights(aim, "pitch_weights");
+        boolean empirical = "empirical".equalsIgnoreCase(
+                aim.has("distribution") ? aim.get("distribution").getAsString() : "");
+        boolean gaussian = empirical || "gaussian".equalsIgnoreCase(
+                aim.has("distribution") ? aim.get("distribution").getAsString() : "");
+        double yawStd = aim.has("yaw_std") ? aim.get("yaw_std").getAsDouble() : 0.0;
+        double pitchStd = aim.has("pitch_std") ? aim.get("pitch_std").getAsDouble() : 0.0;
+        double[] yawQuantiles = readFlexibleArray(aim, "yaw_quantiles");
+        double[] pitchQuantiles = readFlexibleArray(aim, "pitch_quantiles");
         double yawResidual = aim.has("yaw_residual_std") ? aim.get("yaw_residual_std").getAsDouble() : 0.0;
         double pitchResidual = aim.has("pitch_residual_std") ? aim.get("pitch_residual_std").getAsDouble() : 0.0;
         double[] shoot = null;
@@ -309,7 +334,29 @@ public final class LearnedBehavior {
             }
             shootBias = shootObject.has("bias") ? shootObject.get("bias").getAsDouble() : 0.0;
         }
-        return new Model(yaw, pitch, yawResidual, pitchResidual, shoot, shootBias);
+        return new Model(yaw, pitch, empirical, gaussian, yawStd, pitchStd,
+                yawQuantiles, pitchQuantiles, yawResidual, pitchResidual, shoot, shootBias);
+    }
+
+    private static double[] readFlexibleArray(JsonObject object, String key) {
+        if (object == null || !object.has(key) || !object.get(key).isJsonArray()) {
+            return new double[0];
+        }
+        JsonArray array = object.getAsJsonArray(key);
+        double[] values = new double[array.size()];
+        for (int i = 0; i < array.size(); i++) {
+            values[i] = array.get(i).getAsDouble();
+        }
+        return values;
+    }
+
+    private static double sampleQuantile(double[] quantiles) {
+        double u = ThreadLocalRandom.current().nextDouble();
+        double position = u * (quantiles.length - 1);
+        int low = (int) Math.floor(position);
+        int high = Math.min(quantiles.length - 1, low + 1);
+        double fraction = position - low;
+        return quantiles[low] + (quantiles[high] - quantiles[low]) * fraction;
     }
 
     private static double[] readWeights(JsonObject object, String key) {
@@ -332,6 +379,8 @@ public final class LearnedBehavior {
     }
 
     private record Model(double[] yawWeights, double[] pitchWeights,
+                         boolean empirical, boolean gaussian, double yawStd, double pitchStd,
+                         double[] yawQuantiles, double[] pitchQuantiles,
                          double yawResidual, double pitchResidual,
                          double[] shootWeights, double shootBias) {
     }

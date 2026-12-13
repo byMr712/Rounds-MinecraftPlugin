@@ -63,6 +63,13 @@ def main() -> int:
         aim = model.get("aim") or {}
         check_weights(errors, f"{label}.aim.yaw_weights", aim.get("yaw_weights"), len(FEATURES))
         check_weights(errors, f"{label}.aim.pitch_weights", aim.get("pitch_weights"), len(FEATURES))
+        if str(aim.get("distribution") or "").lower() == "gaussian":
+            for key in ("yaw_std", "pitch_std"):
+                try:
+                    if float(aim.get(key) or 0.0) < 0.0:
+                        errors.append(f"{label}.aim.{key}: must be non-negative")
+                except (TypeError, ValueError):
+                    errors.append(f"{label}.aim.{key}: non-numeric")
 
     check_model("global", policy.get("global"))
     styles = policy.get("styles") or {}

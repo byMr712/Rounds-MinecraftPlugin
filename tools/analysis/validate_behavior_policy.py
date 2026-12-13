@@ -19,6 +19,13 @@ FEATURES = [
     "style_defensive_turtle", "style_erratic_brawler", "abs_yaw_error",
 ]
 
+MOVEMENT_FEATURES = [
+    "bias", "hp_ratio", "ammo_ratio", "enemy_distance", "on_ground",
+    "shield_active", "reloading", "inside_zone", "edge_distance",
+    "prev_forward", "prev_right", "style_aggressive_flanker",
+    "style_tactical_sniper", "style_defensive_turtle", "style_erratic_brawler",
+]
+
 
 def check_weights(errors: list[str], label: str, values, expected: int) -> None:
     if not isinstance(values, list):
@@ -76,6 +83,28 @@ def main() -> int:
     for name, model in styles.items():
         check_model(f"styles.{name}", model)
 
+    movement = policy.get("movement") or {}
+    if movement:
+        if movement.get("features") != MOVEMENT_FEATURES:
+            errors.append("movement.features do not match LearnedBehavior.MOVEMENT_FEATURES")
+        normalization = movement.get("normalization") or {}
+        check_weights(errors, "movement.normalization.mean", normalization.get("mean"), len(MOVEMENT_FEATURES))
+        check_weights(errors, "movement.normalization.std", normalization.get("std"), len(MOVEMENT_FEATURES))
+
+        def check_movement_weights(label: str, weights) -> None:
+            if not isinstance(weights, dict):
+                errors.append(f"{label}: missing weights")
+                return
+            check_weights(errors, f"{label}.forward_weights", weights.get("forward_weights"), len(MOVEMENT_FEATURES))
+            check_weights(errors, f"{label}.right_weights", weights.get("right_weights"), len(MOVEMENT_FEATURES))
+            jump = weights.get("jump_weights")
+            if jump not in ([], None):
+                check_weights(errors, f"{label}.jump_weights", jump, len(MOVEMENT_FEATURES))
+
+        check_movement_weights("movement.global", movement.get("global"))
+        for name, weights in (movement.get("styles") or {}).items():
+            check_movement_weights(f"movement.styles.{name}", weights)
+
     human_samples = int(policy.get("human_samples") or 0)
     if not policy.get("human_data") and not args.allow_bots_only:
         errors.append("human_data is false; pass --allow-bots-only only for a smoke test")
@@ -89,7 +118,8 @@ def main() -> int:
         return 1
     print(f"OK: {args.policy}")
     print(f"human_data={bool(policy.get('human_data'))} human_samples={human_samples} "
-          f"bot_samples={policy.get('bot_samples')} styles={len(styles)}")
+          f"bot_samples={policy.get('bot_samples')} styles={len(styles)} "
+          f"movement={'none' if not movement else ('active' if movement.get('active') else 'gated')}")
     return 0
 
 

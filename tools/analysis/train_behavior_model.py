@@ -59,6 +59,24 @@ STYLES = [
     "ERRATIC_BRAWLER",
 ]
 
+MOVEMENT_FEATURES = [
+    "bias",
+    "hp_ratio",
+    "ammo_ratio",
+    "enemy_distance",
+    "on_ground",
+    "shield_active",
+    "reloading",
+    "inside_zone",
+    "edge_distance",
+    "prev_forward",
+    "prev_right",
+    "style_aggressive_flanker",
+    "style_tactical_sniper",
+    "style_defensive_turtle",
+    "style_erratic_brawler",
+]
+
 # Empirical residual quantiles preserve human heavy tails and flicks better
 # than a single Gaussian.
 QUANTILES = [0.0, 0.01, 0.05, 0.10, 0.25, 0.50, 0.75, 0.90, 0.95, 0.99, 1.0]
@@ -81,6 +99,24 @@ def load_frames(path: Path) -> list[dict]:
             if not isinstance(values, list) or len(values) != len(FEATURES):
                 continue
             if labels.get("yaw") is None or labels.get("pitch") is None:
+                continue
+            frames.append(record)
+    return frames
+
+
+def load_movement_frames(path: Path) -> list[dict]:
+    frames = []
+    with path.open("r", encoding="utf-8-sig") as handle:
+        for line in handle:
+            line = line.strip()
+            if not line:
+                continue
+            record = json.loads(line)
+            values = record.get("features")
+            labels = record.get("labels") or {}
+            if not isinstance(values, list) or len(values) != len(MOVEMENT_FEATURES):
+                continue
+            if labels.get("move_forward") is None or labels.get("move_right") is None:
                 continue
             frames.append(record)
     return frames
@@ -322,6 +358,118 @@ def train_model(frames: list[dict], l2: float):
     }
     return model, means, stds, metrics
 
+def normalized(rows: list[list[float]], means: list[float], stds: list[float]) -> list[list[float]]:
+    return [
+        [(float(v) - m) / (s if s > 1e-6 else 1.0) for v, m, s in zip(row, means, stds)]
+        for row in rows
+    ]
+
+
+def train_movement(frames: list[dict], l2: float, min_style_samples: int):
+    if not frames:
+        return None
+    train, validation = split_by_actor(frames)
+    means, stds, train_x, validation_x = standardize(
+        [f["features"] for f in train], [f["features"] for f in validation])
+
+    def weights(subset_x, subset_y_forward, subset_y_right, subset_y_jump):
+        jump_weights = logistic(subset_x, subset_y_jump, l2)
+        return {
+            "forward_weights": [float(v) for v in ridge(subset_x, subset_y_forward, l2)],
+            "right_weights": [float(v) for v in ridge(subset_x, subset_y_right, l2)],
+            "jump_weights": [float(v) for v in jump_weights] if jump_weights is not None else [],
+        }
+
+    forward = [finite(f["labels"]["move_forward"]) for f in train]
+    right = [finite(f["labels"]["move_right"]) for f in train]
+    jump = [int(f["labels"].get("jump") or 0) for f in train]
+    global_weights = weights(train_x, forward, right, jump)
+
+    forward_mae = right_mae = baseline_forward = baseline_right = 0.0
+    persistence_forward = persistence_right = 0.0
+    jump_metrics = {}
+    still_human = still_predicted = 0.0
+    if np is not None and validation:
+        x_val = np.asarray(validation_x, dtype=np.float64)
+        v_forward = np.asarray([finite(f["labels"]["move_forward"]) for f in validation])
+        v_right = np.asarray([finite(f["labels"]["move_right"]) for f in validation])
+        prev_forward = np.asarray([finite(f["features"][9]) for f in validation])
+        prev_right = np.asarray([finite(f["features"][10]) for f in validation])
+        pred_forward = x_val @ np.asarray(global_weights["forward_weights"])
+        pred_right = x_val @ np.asarray(global_weights["right_weights"])
+        forward_mae = float(np.mean(np.abs(pred_forward - v_forward)))
+        right_mae = float(np.mean(np.abs(pred_right - v_right)))
+        baseline_forward = float(np.mean(np.abs(v_forward)))
+        baseline_right = float(np.mean(np.abs(v_right)))
+        # "Keep doing what you were doing" is the honest baseline for movement.
+        persistence_forward = float(np.mean(np.abs(prev_forward - v_forward)))
+        persistence_right = float(np.mean(np.abs(prev_right - v_right)))
+        still_human = float(np.mean((np.abs(v_forward) < 0.05) & (np.abs(v_right) < 0.05)))
+        still_predicted = float(np.mean((np.abs(pred_forward) < 0.05) & (np.abs(pred_right) < 0.05)))
+        if global_weights["jump_weights"]:
+            scores = [sigmoid(dot(global_weights["jump_weights"], row)) for row in validation_x]
+            labels = [int(f["labels"].get("jump") or 0) for f in validation]
+            if labels:
+                correct = sum(1 for s, y in zip(scores, labels) if (s >= 0.5) == (y > 0.5))
+                jump_metrics = {
+                    "accuracy": round(correct / len(labels), 4),
+                    "positive_rate": round(sum(labels) / len(labels), 4),
+                    "auc": round(auc_score(scores, labels) or 0.0, 4),
+                }
+
+    styles = {}
+    for style in STYLES:
+        subset = [f for f in frames if (f.get("style") or "").upper() == style]
+        if len(subset) < min_style_samples:
+            continue
+        subset_train = normalized([f["features"] for f in subset], means, stds)
+        styles[style] = weights(
+            subset_train,
+            [finite(f["labels"]["move_forward"]) for f in subset],
+            [finite(f["labels"]["move_right"]) for f in subset],
+            [int(f["labels"].get("jump") or 0) for f in subset],
+        )
+
+    model = {
+        "features": MOVEMENT_FEATURES,
+        "normalization": {
+            "mean": [round(float(v), 6) for v in means],
+            "std": [round(float(v), 6) for v in stds],
+        },
+        "global": global_weights,
+        "styles": styles,
+    }
+    metrics = {
+        "frames": len(frames),
+        "train_frames": len(train),
+        "validation_frames": len(validation),
+        "forward_mae": round(float(forward_mae), 4),
+        "right_mae": round(float(right_mae), 4),
+        "baseline_forward_mae": round(float(baseline_forward), 4),
+        "baseline_right_mae": round(float(baseline_right), 4),
+        "persistence_forward_mae": round(float(persistence_forward), 4),
+        "persistence_right_mae": round(float(persistence_right), 4),
+        "still_share_human": round(float(still_human), 4),
+        "still_share_predicted": round(float(still_predicted), 4),
+        "jump": jump_metrics,
+    }
+    forward_gain = 1.0 - forward_mae / baseline_forward if baseline_forward > 1e-9 else 0.0
+    right_gain = 1.0 - right_mae / baseline_right if baseline_right > 1e-9 else 0.0
+    jump_auc = float(jump_metrics.get("auc") or 0.0)
+    metrics["forward_gain"] = round(forward_gain, 4)
+    metrics["right_gain"] = round(right_gain, 4)
+    # A movement head only ships when it clearly beats both the zero baseline
+    # and plain momentum. Otherwise the procedural navigation is better.
+    beats_momentum = (persistence_forward > 1e-9 and persistence_right > 1e-9
+                      and forward_mae <= persistence_forward * 0.98
+                      and right_mae <= persistence_right * 0.98)
+    model["active"] = bool(beats_momentum)
+    model["jump_active"] = bool(jump_auc >= 0.55)
+    metrics["active"] = model["active"]
+    metrics["jump_active"] = model["jump_active"]
+    return model, metrics
+
+
 def profile_stats(frames: list[dict], events: list[dict]) -> dict:
     human = [f for f in frames if not f.get("bot")]
     bot = [f for f in frames if f.get("bot")]
@@ -402,6 +550,8 @@ def write_profile(path: Path, stats: dict, human_data: bool) -> None:
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--frames", required=True, type=Path)
+    parser.add_argument("--movement-frames", type=Path,
+                        help="movement JSONL from build_movement_dataset.py")
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--profile-out", type=Path)
     parser.add_argument("--l2", type=float, default=0.02)
@@ -426,6 +576,20 @@ def main() -> int:
         print("ERROR: training failed", file=sys.stderr)
         return 4
     model, means, stds, metrics = result
+
+    movement_model = None
+    movement_metrics = None
+    if args.movement_frames:
+        movement_frames = load_movement_frames(args.movement_frames)
+        if not movement_frames:
+            print("ERROR: no usable movement frames", file=sys.stderr)
+            return 5
+        movement_result = train_movement(movement_frames, args.l2, args.min_style_samples)
+        if movement_result is None:
+            print("ERROR: movement training failed", file=sys.stderr)
+            return 6
+        movement_model, movement_metrics = movement_result
+        metrics["movement"] = movement_metrics
 
     style_models = {}
     for style in STYLES:
@@ -454,6 +618,8 @@ def main() -> int:
         "styles": style_models,
         "metrics": metrics,
     }
+    if movement_model is not None:
+        policy["movement"] = movement_model
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(json.dumps(policy, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     print(f"wrote {args.out}")

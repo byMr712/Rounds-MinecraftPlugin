@@ -195,6 +195,10 @@ bots:
     # Scale the sampled human error (1.0 = raw per-tick spread, which is too
     # twitchy in a 20 Hz loop; 0.25 keeps human-sized wobble and rare flicks).
     aim-noise-scale: 0.25
+    # Blend the learned movement head into combat strafing/rushing when the
+    # policy passes its validation gate. 0.0 disables it.
+    apply-movement: true
+    movement-blend: 0.25
     # Hard per-tick clamp for the learned aim contribution.
     max-turn-deg: 30.0
     # Never activate a model that contains only bot baseline data.

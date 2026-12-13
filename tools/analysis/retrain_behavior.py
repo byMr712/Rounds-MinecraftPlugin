@@ -46,6 +46,7 @@ def main() -> int:
     out_dir = args.out_dir.resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
     frames = out_dir / "behavior_frames.jsonl"
+    movement_frames = out_dir / "movement_frames.jsonl"
     policy = out_dir / "behavior_policy.json"
     profile = out_dir / "behavior_profile.yml"
 
@@ -55,15 +56,21 @@ def main() -> int:
     if not frames.exists() or frames.stat().st_size == 0:
         print("dataset is empty; nothing to train")
         return 1
+    # Movement is optional: an older telemetry archive may not produce frames.
+    run("build_movement_dataset.py", ["--root", str(root), "--out", str(movement_frames)])
 
-    if run("train_behavior_model.py", [
+    train_args = [
         "--frames", str(frames),
         "--out", str(policy),
         "--profile-out", str(profile),
         "--source-root", str(root),
         "--l2", str(args.l2),
         "--min-style-samples", str(args.min_style_samples),
-    ]):
+    ]
+    if movement_frames.exists() and movement_frames.stat().st_size > 0:
+        train_args += ["--movement-frames", str(movement_frames)]
+
+    if run("train_behavior_model.py", train_args):
         print("training failed")
         return 1
 

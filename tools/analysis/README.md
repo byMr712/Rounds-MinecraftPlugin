@@ -15,9 +15,10 @@ library except `train_card_model.py`, which optionally uses scikit-learn.
 7. `export_dataset.py` exports human-first CSV datasets.
 8. `export_bc_sequences.py` aligns human state, observation and actions into per-tick frames for behavior cloning.
 9. `build_behavior_dataset.py` turns `input_raw`, observations and actions into fixed-feature behavior frames.
-10. `train_behavior_model.py` trains the aim/shoot policy, including empirical human aim-error quantiles, and writes `behavior_policy.json` plus `behavior_profile.yml`.
-11. `validate_behavior_policy.py` checks feature names, normalization and weight lengths before deployment.
-12. `train_card_model.py` trains an optional pairwise human card preference model.
+10. `build_movement_dataset.py` keeps every human frame, including movement without a target, and labels forward/right/jump.
+11. `train_behavior_model.py` trains the aim/shoot policy, including empirical human aim-error quantiles and the gated movement head, and writes `behavior_policy.json` plus `behavior_profile.yml`.
+12. `validate_behavior_policy.py` checks feature names, normalization and weight lengths before deployment.
+13. `train_card_model.py` trains an optional pairwise human card preference model.
 
 ## Human-first rule
 
@@ -43,7 +44,8 @@ python tools/analysis/card_choice_report.py --root plugins/Rounds/record_players
 python tools/analysis/export_dataset.py --root plugins/Rounds/record_players_gameplay_for_training_bots --out cards.csv --dataset cards
 python tools/analysis/export_bc_sequences.py --root plugins/Rounds/record_players_gameplay_for_training_bots --out bc_frames.jsonl
 python tools/analysis/build_behavior_dataset.py --root plugins/Rounds/record_players_gameplay_for_training_bots --out behavior_frames.jsonl
-python tools/analysis/train_behavior_model.py --frames behavior_frames.jsonl --out plugins/Rounds/behavior/behavior_policy.json --source-root plugins/Rounds/record_players_gameplay_for_training_bots
+python tools/analysis/build_movement_dataset.py --root plugins/Rounds/record_players_gameplay_for_training_bots --out movement_frames.jsonl
+python tools/analysis/train_behavior_model.py --frames behavior_frames.jsonl --movement-frames movement_frames.jsonl --out plugins/Rounds/behavior/behavior_policy.json --source-root plugins/Rounds/record_players_gameplay_for_training_bots
 python tools/analysis/validate_behavior_policy.py --policy plugins/Rounds/behavior/behavior_policy.json
 # Or all three behavior steps at once, optionally deploying after validation:
 python tools/analysis/retrain_behavior.py --root plugins/Rounds/record_players_gameplay_for_training_bots

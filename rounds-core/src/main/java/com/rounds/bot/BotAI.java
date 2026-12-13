@@ -1193,8 +1193,15 @@ public class BotAI extends BukkitRunnable {
         // Tactical combat jumping (dodging bullet fire while strafing/moving, realistic cooldown)
         updateTactic(tactic, "combat_state");
 
+        LearnedBehavior learned = bot.getPlugin() != null ? bot.getPlugin().getLearnedBehavior() : null;
+        LearnedBehavior.MovementSuggestion learnedMove = learnedMovement(learned, player, data, healthRatio, dist3D);
+        double jumpChance = profile.tacticalJumpChance;
+        if (learnedMove != null && learned != null && learned.hasLearnedJump()) {
+            jumpChance = Math.max(jumpChance, Math.min(0.08, learnedMove.jumpProbability()));
+        }
+
         if (bot.isOnGround() && tacticalJumpCooldown <= 0 && tactic != CombatTactic.SNIPE) {
-            if (ThreadLocalRandom.current().nextDouble() < profile.tacticalJumpChance) {
+            if (ThreadLocalRandom.current().nextDouble() < jumpChance) {
                 Player bp = bot.getBukkitPlayer();
                 if (bp != null) {
                     bp.setVelocity(bp.getVelocity().setY(0.38 * bot.getJumpMultiplier()));
@@ -1226,7 +1233,10 @@ public class BotAI extends BukkitRunnable {
                             moveCombatRel(u1_x * (0.14 * speedMult) + p1_x * (currentStrafeVal * strafeSpeed * 0.7), u1_z * (0.14 * speedMult) + p1_z * (currentStrafeVal * strafeSpeed * 0.7));
                         }
                     } else {
-                        moveCombatRel(u1_x * (0.24 * speedMult) + p1_x * (currentStrafeVal * strafeSpeed * 0.3), u1_z * (0.24 * speedMult) + p1_z * (currentStrafeVal * strafeSpeed * 0.3));
+                        double rushX = u1_x * (0.24 * speedMult) + p1_x * (currentStrafeVal * strafeSpeed * 0.3);
+                        double rushZ = u1_z * (0.24 * speedMult) + p1_z * (currentStrafeVal * strafeSpeed * 0.3);
+                        double[] blended = blendLearnedMovement(learned, learnedMove, player, rushX, rushZ, speedMult);
+                        moveCombatRel(blended[0], blended[1]);
                     }
                     bot.aimAtEntity(target, p2Loc, turnSpeed, aimInaccuracy);
                     if (shootCooldown <= 0 && canShootAtTarget && reactionTicks <= 0) {
@@ -1269,7 +1279,10 @@ public class BotAI extends BukkitRunnable {
                     }
                 }
                 case STRAFE, BALANCED -> {
-                    moveCombatRel(p1_x * (currentStrafeVal * strafeSpeed) + u1_x * (0.03 * speedMult), p1_z * (currentStrafeVal * strafeSpeed) + u1_z * (0.03 * speedMult));
+                    double strafeX = p1_x * (currentStrafeVal * strafeSpeed) + u1_x * (0.03 * speedMult);
+                    double strafeZ = p1_z * (currentStrafeVal * strafeSpeed) + u1_z * (0.03 * speedMult);
+                    double[] blended = blendLearnedMovement(learned, learnedMove, player, strafeX, strafeZ, speedMult);
+                    moveCombatRel(blended[0], blended[1]);
                     bot.aimAtEntity(target, p2Loc, turnSpeed, aimInaccuracy);
                     if (shootCooldown <= 0 && canShootAtTarget && reactionTicks <= 0) {
                         bot.shoot();
@@ -1370,6 +1383,49 @@ public class BotAI extends BukkitRunnable {
             bot.block();
             return;
         }
+    }
+
+    private LearnedBehavior.MovementSuggestion learnedMovement(LearnedBehavior learned, Player player,
+                                                               PlayerData data, double healthRatio,
+                                                               double dist3D) {
+        if (learned == null || !learned.hasMovement()) return null;
+        double ammoRatio = (data != null && data.maxAmmo > 0) ? data.ammo / data.maxAmmo : 1.0;
+        boolean reloading = com.rounds.item.GunItem.isReloading(player.getUniqueId());
+        Location loc = player.getLocation();
+        boolean inside = true;
+        double edge = 20.0;
+        com.rounds.blocks.BlockStorage.ZoneBounds bounds =
+                bot.getPlugin() != null ? bot.getPlugin().getGameManager().getCurrentZoneBounds() : null;
+        if (bounds != null) {
+            inside = bounds.contains(loc);
+            edge = Math.max(0.0, Math.min(Math.min(loc.getX() - bounds.minX, bounds.maxX - loc.getX()),
+                    Math.min(loc.getZ() - bounds.minZ, bounds.maxZ - loc.getZ())));
+        }
+        double yaw = Math.toRadians(loc.getYaw());
+        double prevForward = (lastMoveX * -Math.sin(yaw) + lastMoveZ * Math.cos(yaw)) / 0.25;
+        double prevRight = (lastMoveX * -Math.cos(yaw) + lastMoveZ * -Math.sin(yaw)) / 0.25;
+        return learned.suggestMovement(healthRatio, ammoRatio, dist3D, bot.isOnGround(),
+                data != null && data.shieldActive, reloading, inside, edge,
+                prevForward, prevRight, getPlaystyle().name());
+    }
+
+    private double[] blendLearnedMovement(LearnedBehavior learned, LearnedBehavior.MovementSuggestion suggestion,
+                                          Player player, double mX, double mZ, double speedMult) {
+        if (learned == null || suggestion == null) return new double[]{mX, mZ};
+        double blend = learned.getMovementBlend();
+        if (blend <= 0.0) return new double[]{mX, mZ};
+        double yaw = Math.toRadians(player.getLocation().getYaw());
+        double fx = -Math.sin(yaw);
+        double fz = Math.cos(yaw);
+        double rx = -Math.cos(yaw);
+        double rz = -Math.sin(yaw);
+        double scale = 0.24 * speedMult;
+        double learnedX = (fx * suggestion.forward() + rx * suggestion.right()) * scale;
+        double learnedZ = (fz * suggestion.forward() + rz * suggestion.right()) * scale;
+        return new double[]{
+                mX * (1.0 - blend) + learnedX * blend,
+                mZ * (1.0 - blend) + learnedZ * blend
+        };
     }
 
     private void moveCombatRel(double mX, double mZ) {

@@ -44,6 +44,25 @@ public final class LearnedBehavior {
             "abs_yaw_error"
     };
 
+    public static final String[] MOVEMENT_FEATURES = {
+            "bias",
+            "hp_ratio",
+            "ammo_ratio",
+            "enemy_distance",
+            "on_ground",
+            "shield_active",
+            "reloading",
+            "inside_zone",
+            "edge_distance",
+            "prev_forward",
+            "prev_right",
+            "style_aggressive_flanker",
+            "style_tactical_sniper",
+            "style_defensive_turtle",
+            "style_erratic_brawler"
+    };
+    private static final int MOVEMENT_FEATURE_COUNT = MOVEMENT_FEATURES.length;
+
     private static final String[] STYLES = {
             "AGGRESSIVE_FLANKER", "TACTICAL_SNIPER", "DEFENSIVE_TURTLE", "ERRATIC_BRAWLER"
     };
@@ -51,6 +70,11 @@ public final class LearnedBehavior {
     private final RoundsPlugin plugin;
     private final Map<String, Model> styles = new ConcurrentHashMap<>();
     private volatile Model global;
+    private volatile MovementModel movement;
+    private volatile boolean movementActive;
+    private volatile boolean jumpActive;
+    private volatile boolean enableMovement = true;
+    private volatile double movementBlend = 0.25;
     private volatile boolean enabled;
     private volatile boolean loaded;
     private volatile boolean humanData;
@@ -97,6 +121,8 @@ public final class LearnedBehavior {
         applyShootProbability = config.getBoolean("bots.learned-behavior.apply-shoot-probability", false);
         sampleAim = config.getBoolean("bots.learned-behavior.sample-aim", true);
         aimNoiseScale = clamp(config.getDouble("bots.learned-behavior.aim-noise-scale", 0.25), 0.0, 3.0);
+        movementBlend = clamp(config.getDouble("bots.learned-behavior.movement-blend", 0.25), 0.0, 1.0);
+        enableMovement = config.getBoolean("bots.learned-behavior.apply-movement", true);
         blend = clamp(config.getDouble("bots.learned-behavior.blend", 0.35), 0.0, 1.0);
         maxTurnDeg = clamp(config.getDouble("bots.learned-behavior.max-turn-deg", 30.0), 1.0, 90.0);
         modelPath = config.getString("bots.learned-behavior.file", "behavior/behavior_policy.json");
@@ -105,6 +131,9 @@ public final class LearnedBehavior {
         humanSamples = 0;
         botSamples = 0;
         global = null;
+        movement = null;
+        movementActive = false;
+        jumpActive = false;
         styles.clear();
         lastError = null;
         if (!enabled || !config.getBoolean("bots.learned-behavior.auto-load", true)) return;
@@ -130,6 +159,9 @@ public final class LearnedBehavior {
             if (root.has("global")) {
                 global = parseModel(root.getAsJsonObject("global"));
             }
+            movement = parseMovement(root.getAsJsonObject("movement"));
+            movementActive = movement != null && movement.active && enableMovement;
+            jumpActive = movement != null && movement.jumpActive && enableMovement;
             styles.clear();
             if (root.has("styles")) {
                 for (Map.Entry<String, JsonElement> entry : root.getAsJsonObject("styles").entrySet()) {
@@ -196,7 +228,10 @@ public final class LearnedBehavior {
                 .append(String.format(" blend=%.2f", blend))
                 .append(" aim=").append(global != null && global.empirical()
                         ? (sampleAim ? "empirical" : "mean-only") : "legacy")
-                .append(String.format(" noise=%.2fx", aimNoiseScale));
+                .append(String.format(" noise=%.2fx", aimNoiseScale))
+                .append(" move=").append(movement == null ? "none"
+                        : (movementActive ? (jumpActive ? "learned" : "learned-nojump") : "gated"))
+                .append(String.format(" move-blend=%.2f", movementBlend));
         if (!loaded && lastError != null) sb.append(" error=").append(lastError);
         return sb.toString();
     }
@@ -257,6 +292,74 @@ public final class LearnedBehavior {
         return 1.0 / (1.0 + Math.exp(-Math.max(-30.0, Math.min(30.0, z))));
     }
 
+    public double getMovementBlend() {
+        return movementBlend;
+    }
+
+    public boolean hasMovement() {
+        return isActive() && movementActive;
+    }
+
+    public boolean hasLearnedJump() {
+        return isActive() && jumpActive;
+    }
+
+    /**
+     * Predicts the human forward/right movement and jump tendency for one tick.
+     * Movement is expressed relative to the bot's yaw, in the same normalized
+     * units as the training labels (1.0 is roughly sprint speed).
+     *
+     * @return suggestion or null when the movement head is absent or gated
+     */
+    public MovementSuggestion suggestMovement(double hpRatio, double ammoRatio, double enemyDistance,
+                                              boolean onGround, boolean shieldActive, boolean reloading,
+                                              boolean insideZone, double edgeDistance,
+                                              double prevForward, double prevRight, String style) {
+        if (!hasMovement() || movement == null) return null;
+        String key = style != null ? style.toUpperCase() : "";
+        MovementWeights weights = movement.styles.getOrDefault(key, movement.global);
+        double[] features = movementFeatures(hpRatio, ammoRatio, enemyDistance, onGround,
+                shieldActive, reloading, insideZone, edgeDistance, prevForward, prevRight, style);
+        double[] normalized = new double[features.length];
+        for (int i = 0; i < features.length; i++) {
+            double m = i < movement.mean.length ? movement.mean[i] : 0.0;
+            double s = i < movement.std.length ? movement.std[i] : 1.0;
+            normalized[i] = (features[i] - m) / (s < 1e-6 ? 1.0 : s);
+        }
+        double forward = clamp(dot(weights.forward, normalized), -1.0, 1.0);
+        double right = clamp(dot(weights.right, normalized), -1.0, 1.0);
+        double jump = 0.0;
+        if (jumpActive && weights.jump != null && weights.jump.length == MOVEMENT_FEATURE_COUNT) {
+            double z = dot(weights.jump, normalized);
+            jump = 1.0 / (1.0 + Math.exp(-Math.max(-30.0, Math.min(30.0, z))));
+        }
+        if (!Double.isFinite(forward) || !Double.isFinite(right)) return null;
+        return new MovementSuggestion(forward, right, jump);
+    }
+
+    private double[] movementFeatures(double hpRatio, double ammoRatio, double enemyDistance,
+                                     boolean onGround, boolean shieldActive, boolean reloading,
+                                     boolean insideZone, double edgeDistance,
+                                     double prevForward, double prevRight, String style) {
+        double[] f = new double[MOVEMENT_FEATURE_COUNT];
+        f[0] = 1.0;
+        f[1] = clamp(hpRatio, 0.0, 1.0);
+        f[2] = clamp(ammoRatio, 0.0, 1.0);
+        f[3] = clamp(enemyDistance / 32.0, 0.0, 4.0);
+        f[4] = onGround ? 1.0 : 0.0;
+        f[5] = shieldActive ? 1.0 : 0.0;
+        f[6] = reloading ? 1.0 : 0.0;
+        f[7] = insideZone ? 1.0 : 0.0;
+        f[8] = clamp(edgeDistance / 20.0, 0.0, 2.0);
+        f[9] = clamp(prevForward, -1.0, 1.0);
+        f[10] = clamp(prevRight, -1.0, 1.0);
+        String key = style != null ? style.toUpperCase() : "";
+        for (int i = 0; i < STYLES.length; i++) {
+            f[11 + i] = STYLES[i].equals(key) ? 1.0 : 0.0;
+        }
+        return f;
+    }
+
     private double[] features(double distance, double yawErrorDeg, double pitchErrorDeg,
                               double targetAngularSpeedDeg, boolean targetMoving,
                               boolean onGround, double skillFactor, double currentAngularSpeedDeg,
@@ -299,7 +402,11 @@ public final class LearnedBehavior {
     }
 
     private static double[] readArray(JsonObject object, String key) {
-        double[] values = new double[FEATURES.length];
+        return readArray(object, key, FEATURES.length);
+    }
+
+    private static double[] readArray(JsonObject object, String key, int length) {
+        double[] values = new double[length];
         if (object == null || !object.has(key) || !object.get(key).isJsonArray()) return values;
         JsonArray array = object.getAsJsonArray(key);
         for (int i = 0; i < values.length && i < array.size(); i++) {
@@ -341,6 +448,51 @@ public final class LearnedBehavior {
                 yawQuantiles, pitchQuantiles, yawResidual, pitchResidual, shoot, shootBias);
     }
 
+    private static MovementModel parseMovement(JsonObject object) {
+        if (object == null || !object.has("global") || !object.get("global").isJsonObject()) {
+            return null;
+        }
+        JsonObject normalization = object.has("normalization")
+                ? object.getAsJsonObject("normalization") : new JsonObject();
+        double[] mean = readArray(normalization, "mean", MOVEMENT_FEATURE_COUNT);
+        double[] std = readArray(normalization, "std", MOVEMENT_FEATURE_COUNT);
+        for (int i = 0; i < std.length; i++) {
+            if (!Double.isFinite(std[i]) || std[i] < 1e-6) std[i] = 1.0;
+        }
+        MovementWeights global = parseMovementWeights(object.getAsJsonObject("global"));
+        if (global == null) return null;
+        Map<String, MovementWeights> styles = new ConcurrentHashMap<>();
+        if (object.has("styles") && object.get("styles").isJsonObject()) {
+            for (Map.Entry<String, JsonElement> entry : object.getAsJsonObject("styles").entrySet()) {
+                if (!entry.getValue().isJsonObject()) continue;
+                MovementWeights weights = parseMovementWeights(entry.getValue().getAsJsonObject());
+                if (weights != null) styles.put(entry.getKey().toUpperCase(), weights);
+            }
+        }
+        boolean active = !object.has("active") || object.get("active").getAsBoolean();
+        boolean jumpActive = object.has("jump_active") && object.get("jump_active").getAsBoolean();
+        return new MovementModel(mean, std, global, styles, active, jumpActive);
+    }
+
+    private static MovementWeights parseMovementWeights(JsonObject object) {
+        double[] forward = parseWeights(object, "forward_weights", MOVEMENT_FEATURE_COUNT);
+        double[] right = parseWeights(object, "right_weights", MOVEMENT_FEATURE_COUNT);
+        if (forward == null || right == null) return null;
+        double[] jump = parseWeights(object, "jump_weights", MOVEMENT_FEATURE_COUNT);
+        return new MovementWeights(forward, right, jump);
+    }
+
+    private static double[] parseWeights(JsonObject object, String key, int length) {
+        if (object == null || !object.has(key) || !object.get(key).isJsonArray()) return null;
+        JsonArray array = object.getAsJsonArray(key);
+        if (array.size() < length) return null;
+        double[] weights = new double[length];
+        for (int i = 0; i < length; i++) {
+            weights[i] = array.get(i).getAsDouble();
+        }
+        return weights;
+    }
+
     private static double[] readFlexibleArray(JsonObject object, String key) {
         if (object == null || !object.has(key) || !object.get(key).isJsonArray()) {
             return new double[0];
@@ -379,6 +531,17 @@ public final class LearnedBehavior {
     }
 
     public record AimSuggestion(double yawStep, double pitchStep) {
+    }
+
+    public record MovementSuggestion(double forward, double right, double jumpProbability) {
+    }
+
+    private record MovementWeights(double[] forward, double[] right, double[] jump) {
+    }
+
+    private record MovementModel(double[] mean, double[] std, MovementWeights global,
+                                 Map<String, MovementWeights> styles,
+                                 boolean active, boolean jumpActive) {
     }
 
     private record Model(double[] yawWeights, double[] pitchWeights,

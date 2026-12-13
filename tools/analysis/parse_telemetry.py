@@ -13,7 +13,7 @@ import sys
 from collections import Counter, defaultdict
 from pathlib import Path
 
-from telemetry_common import iter_events
+from telemetry_common import is_bot, iter_events
 
 
 def main() -> int:
@@ -45,7 +45,7 @@ def main() -> int:
         if actor:
             entry = actors.setdefault(actor, {
                 "name": event.get("actor_name"),
-                "bot": bool(event.get("bot")),
+                "bot": is_bot(event),
                 "lines": 0,
             })
             entry["lines"] += 1

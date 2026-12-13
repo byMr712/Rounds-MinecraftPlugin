@@ -10,9 +10,12 @@ from __future__ import annotations
 import gzip
 import json
 import math
+import re
 import sys
 from pathlib import Path
 from typing import Iterable, Iterator
+
+BOT_NAME = re.compile(r"^rbot\d+$")
 
 
 def open_jsonl(path: Path):
@@ -143,11 +146,15 @@ def event_round(event: dict) -> int:
 
 
 def is_human(event: dict) -> bool:
-    return event.get("actor") is not None and not bool(event.get("bot"))
+    return event.get("actor") is not None and not is_bot(event)
 
 
 def is_bot(event: dict) -> bool:
-    return bool(event.get("bot"))
+    if event.get("bot"):
+        return True
+    # A fake player can be removed from BotManager before its disconnect event
+    # is delivered. Keep generated bot names recognizable in old recordings.
+    return bool(BOT_NAME.match(str(event.get("actor_name") or "")))
 
 
 def human_shots(events: Iterable[dict]) -> list[dict]:

@@ -104,14 +104,23 @@ public final class InputCaptureService {
         UUID id = player.getUniqueId();
         try {
             ChannelPipeline pipeline = channel.pipeline();
-            if (pipeline.get(RawInputHandler.NAME) != null) {
-                installed.add(id);
-                return true;
-            }
             Buffer buffer = buffers.computeIfAbsent(id, ignored -> new Buffer());
+            if (pipeline.get(RawInputHandler.NAME) != null) {
+                pipeline.remove(RawInputHandler.NAME);
+            }
+            String before = null;
             if (pipeline.get("packet_handler") != null) {
-                pipeline.addBefore("packet_handler", RawInputHandler.NAME,
-                        new RawInputHandler(id, buffer::offer));
+                before = "packet_handler";
+            } else {
+                for (String name : pipeline.names()) {
+                    if (name.toLowerCase().contains("packet")) {
+                        before = name;
+                        break;
+                    }
+                }
+            }
+            if (before != null) {
+                pipeline.addBefore(before, RawInputHandler.NAME, new RawInputHandler(id, buffer::offer));
             } else {
                 pipeline.addLast(RawInputHandler.NAME, new RawInputHandler(id, buffer::offer));
             }

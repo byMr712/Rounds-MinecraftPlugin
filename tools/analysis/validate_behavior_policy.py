@@ -1,0 +1,90 @@
+"""Validate a behavior_policy.json before copying it to a server.
+
+Usage:
+  python tools/analysis/validate_behavior_policy.py --policy behavior/behavior_policy.json
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+FEATURES = [
+    "bias", "distance", "yaw_error", "pitch_error", "target_angular_speed",
+    "target_moving", "on_ground", "is_bot", "skill_factor",
+    "current_angular_speed", "target_health_ratio",
+    "style_aggressive_flanker", "style_tactical_sniper",
+    "style_defensive_turtle", "style_erratic_brawler", "abs_yaw_error",
+]
+
+
+def check_weights(errors: list[str], label: str, values, expected: int) -> None:
+    if not isinstance(values, list):
+        errors.append(f"{label}: expected a list")
+    elif len(values) != expected:
+        errors.append(f"{label}: expected {expected} weights, got {len(values)}")
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--policy", required=True, type=Path)
+    parser.add_argument("--allow-bots-only", action="store_true")
+    args = parser.parse_args()
+
+    try:
+        policy = json.loads(args.policy.read_text(encoding="utf-8-sig"))
+    except Exception as exc:
+        print(f"ERROR: cannot read {args.policy}: {exc}", file=sys.stderr)
+        return 2
+
+    errors: list[str] = []
+    if policy.get("version") != 1:
+        errors.append(f"unsupported version: {policy.get('version')}")
+    if policy.get("feature_names") != FEATURES:
+        errors.append("feature_names do not match LearnedBehavior.FEATURES")
+    normalization = policy.get("normalization") or {}
+    mean = normalization.get("mean")
+    std = normalization.get("std")
+    check_weights(errors, "normalization.mean", mean, len(FEATURES))
+    check_weights(errors, "normalization.std", std, len(FEATURES))
+    if isinstance(std, list):
+        try:
+            if any(float(v) <= 0.0 for v in std):
+                errors.append("normalization.std contains zero or negative values")
+        except (TypeError, ValueError):
+            errors.append("normalization.std contains non-numeric values")
+
+    def check_model(label: str, model) -> None:
+        if not isinstance(model, dict):
+            errors.append(f"{label}: missing model")
+            return
+        aim = model.get("aim") or {}
+        check_weights(errors, f"{label}.aim.yaw_weights", aim.get("yaw_weights"), len(FEATURES))
+        check_weights(errors, f"{label}.aim.pitch_weights", aim.get("pitch_weights"), len(FEATURES))
+
+    check_model("global", policy.get("global"))
+    styles = policy.get("styles") or {}
+    for name, model in styles.items():
+        check_model(f"styles.{name}", model)
+
+    human_samples = int(policy.get("human_samples") or 0)
+    if not policy.get("human_data") and not args.allow_bots_only:
+        errors.append("human_data is false; pass --allow-bots-only only for a smoke test")
+    if policy.get("human_data") and human_samples <= 0:
+        errors.append("human_data is true but human_samples is zero")
+
+    if errors:
+        print("INVALID policy:")
+        for error in errors:
+            print(f"  - {error}")
+        return 1
+    print(f"OK: {args.policy}")
+    print(f"human_data={bool(policy.get('human_data'))} human_samples={human_samples} "
+          f"bot_samples={policy.get('bot_samples')} styles={len(styles)}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

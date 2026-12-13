@@ -1504,6 +1504,7 @@ public class DebugCommands implements CommandExecutor, TabCompleter {
         Messages.reload();
         plugin.getCardManager().reload();
         plugin.getTelemetry().reloadSettings();
+        if (plugin.getLearnedBehavior() != null) plugin.getLearnedBehavior().reload();
         plugin.getBotCardEvaluator().reload();
         com.rounds.map.MapAutoPatcher.applyMapTextDisplaysAllWorlds();
         sender.sendMessage(ChatColor.GREEN + Messages.get("command.cards-reloaded", plugin.getCardManager().getRegistry().getAllCards().size()));
@@ -1517,6 +1518,18 @@ public class DebugCommands implements CommandExecutor, TabCompleter {
         sender.sendMessage(ChatColor.GOLD + "[Training] " + ChatColor.GRAY + plugin.getTelemetry().statusLine());
         sender.sendMessage(ChatColor.GRAY + "record_players_gameplay_for_training_bots="
                 + plugin.getTelemetry().isEnabled());
+        if (plugin.getInputCapture() != null) {
+            var input = plugin.getInputCapture().stats();
+            sender.sendMessage(ChatColor.GRAY + "input taps=" + input.taps()
+                    + " buffered=" + input.buffered()
+                    + " packets=" + input.packets()
+                    + " dropped=" + input.dropped()
+                    + " installs=" + input.installs()
+                    + " failures=" + input.failures());
+        }
+        if (plugin.getLearnedBehavior() != null) {
+            sender.sendMessage(ChatColor.GRAY + "learned behavior: " + plugin.getLearnedBehavior().status());
+        }
     }
 
     private void handleBlocks(CommandSender sender, String[] args) {

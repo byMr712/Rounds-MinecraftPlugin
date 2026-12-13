@@ -23,8 +23,12 @@ repositories {
 dependencies {
     implementation(project(":rounds-api"))
     compileOnly("io.papermc.paper:paper-api:1.20.4-R0.1-SNAPSHOT")
+    compileOnly("io.netty:netty-transport:4.1.115.Final")
+    compileOnly("io.netty:netty-common:4.1.115.Final")
     compileOnly("me.clip:placeholderapi:2.11.6")
     testImplementation("io.papermc.paper:paper-api:1.20.4-R0.1-SNAPSHOT")
+    testImplementation("io.netty:netty-transport:4.1.115.Final")
+    testImplementation("io.netty:netty-common:4.1.115.Final")
     testImplementation("org.junit.jupiter:junit-jupiter:5.10.2")
     testImplementation("org.mockito:mockito-core:5.11.0")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")

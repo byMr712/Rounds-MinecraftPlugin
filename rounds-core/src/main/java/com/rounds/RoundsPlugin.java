@@ -33,6 +33,8 @@ public class RoundsPlugin extends JavaPlugin {
     private BlockListener blockListener;
     private BotManager botManager;
     private com.rounds.telemetry.GameplayRecorder telemetry;
+    private com.rounds.telemetry.InputCaptureService inputCapture;
+    private com.rounds.bot.LearnedBehavior learnedBehavior;
     private com.rounds.bot.BotCardEvaluator botCardEvaluator;
     private com.rounds.api.impl.CustomDataManager customDataManager;
     private com.rounds.api.impl.RoundsServiceImpl roundsService;
@@ -74,6 +76,8 @@ public class RoundsPlugin extends JavaPlugin {
         cardDisplayManager = new CardDisplayManager(this);
         roundMusicManager = new com.rounds.music.RoundMusicManager(this);
         botManager = new BotManager(this);
+        inputCapture = new com.rounds.telemetry.InputCaptureService(this);
+        learnedBehavior = new com.rounds.bot.LearnedBehavior(this);
         botCardEvaluator = new com.rounds.bot.BotCardEvaluator(this);
         telemetry.start();
 
@@ -132,6 +136,9 @@ public class RoundsPlugin extends JavaPlugin {
         if (telemetry != null) {
             telemetry.shutdown();
         }
+        if (inputCapture != null) {
+            inputCapture.shutdown();
+        }
         if (botCardEvaluator != null) {
             botCardEvaluator.shutdown();
         }
@@ -176,6 +183,8 @@ public class RoundsPlugin extends JavaPlugin {
     public BlockListener getBlockListener() { return blockListener; }
     public BotManager getBotManager() { return botManager; }
     public com.rounds.telemetry.GameplayRecorder getTelemetry() { return telemetry; }
+    public com.rounds.telemetry.InputCaptureService getInputCapture() { return inputCapture; }
+    public com.rounds.bot.LearnedBehavior getLearnedBehavior() { return learnedBehavior; }
     public com.rounds.bot.BotCardEvaluator getBotCardEvaluator() { return botCardEvaluator; }
     public com.rounds.api.impl.CustomDataManager getCustomDataManager() { return customDataManager; }
     public com.rounds.api.impl.RoundsServiceImpl getRoundsService() { return roundsService; }

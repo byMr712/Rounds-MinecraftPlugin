@@ -12,6 +12,7 @@ import org.bukkit.event.entity.EntityDamageByEntityEvent;
 import org.bukkit.event.entity.EntityDamageEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
+import org.bukkit.event.player.PlayerRespawnEvent;
 
 /**
  * Captures the final damage pipeline and connection lifecycle without changing
@@ -49,13 +50,20 @@ public final class TelemetryListener implements Listener {
 
     @EventHandler
     public void onQuit(PlayerQuitEvent event) {
+        if (plugin.getInputCapture() != null) plugin.getInputCapture().onQuit(event.getPlayer());
         GameplayRecorder recorder = plugin.getTelemetry();
         if (recorder != null) recorder.onQuit(event.getPlayer());
     }
 
     @EventHandler
     public void onJoin(PlayerJoinEvent event) {
+        if (plugin.getInputCapture() != null) plugin.getInputCapture().onJoin(event.getPlayer());
         GameplayRecorder recorder = plugin.getTelemetry();
         if (recorder != null) recorder.onJoin(event.getPlayer());
+    }
+
+    @EventHandler
+    public void onRespawn(PlayerRespawnEvent event) {
+        if (plugin.getInputCapture() != null) plugin.getInputCapture().onRespawn(event.getPlayer());
     }
 }

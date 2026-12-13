@@ -12,10 +12,12 @@ import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.World;
 import org.bukkit.attribute.Attribute;
+import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
 import org.bukkit.event.player.PlayerMoveEvent;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.potion.PotionEffectType;
+import org.bukkit.util.Vector;
 
 import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
@@ -43,6 +45,7 @@ public class FakeBot {
     private int jumpAscentTicks = 0;
     private Location lastJumpAttemptLoc = null;
     private boolean attemptNearLimitJumps = false;
+    private double lastAimAngularSpeed = 0.0;
     private float aimDriftYaw = 0f;
     private float aimDriftPitch = 0f;
     private float targetDriftYaw = 0f;
@@ -510,6 +513,24 @@ public class FakeBot {
     }
 
     public void aimAt(Location targetLoc, float maxTurnDeg, float inaccuracyDeg) {
+        aimAt(targetLoc, maxTurnDeg, inaccuracyDeg, null);
+    }
+
+    /**
+     * Aims at a living target and lets the optional learned policy shape the
+     * rotation. All safety clamps and fallbacks are identical to {@link #aimAt}.
+     */
+    public void aimAtEntity(LivingEntity target, float maxTurnDeg, float inaccuracyDeg) {
+        if (target == null || target.isDead()) return;
+        aimAt(target.getEyeLocation(), maxTurnDeg, inaccuracyDeg, target);
+    }
+
+    public void aimAtEntity(LivingEntity target, Location aimPoint, float maxTurnDeg, float inaccuracyDeg) {
+        if (target == null || target.isDead()) return;
+        aimAt(aimPoint, maxTurnDeg, inaccuracyDeg, target);
+    }
+
+    private void aimAt(Location targetLoc, float maxTurnDeg, float inaccuracyDeg, LivingEntity aimTarget) {
         Player p = getBukkitPlayer();
         NmsPlayerHandle sp = getHandle();
         if (p == null || !p.isOnline() || p.isDead() || sp == null) return;
@@ -570,6 +591,48 @@ public class FakeBot {
         float maxPitchDeg = maxTurnDeg * 0.65f;
         if (stepPitch > maxPitchDeg) stepPitch = maxPitchDeg;
         if (stepPitch < -maxPitchDeg) stepPitch = -maxPitchDeg;
+
+        // Optional offline behavior-cloning policy. It only reshapes the
+        // rotation step; movement, shooting and safety checks stay in BotAI.
+        double featureDistance = aimTarget != null
+                ? p.getEyeLocation().distance(aimTarget.getEyeLocation())
+                : Math.sqrt(dx * dx + dy * dy + dz * dz);
+        double targetAngular = 0.0;
+        boolean targetMoving = false;
+        double targetHealthRatio = 1.0;
+        if (aimTarget != null) {
+            Vector to = aimTarget.getEyeLocation().toVector().subtract(p.getEyeLocation().toVector());
+            double targetDistance = Math.max(0.5, to.length());
+            Vector direction = to.clone().normalize();
+            Vector velocity = aimTarget.getVelocity();
+            double radial = velocity.dot(direction);
+            Vector tangential = velocity.clone().subtract(direction.clone().multiply(radial));
+            targetAngular = Math.toDegrees(Math.atan2(tangential.length(), targetDistance));
+            targetMoving = velocity.lengthSquared() > 0.0025;
+            targetHealthRatio = aimTarget.getHealth() / Math.max(1.0, aimTarget.getMaxHealth());
+        }
+        LearnedBehavior learned = getPlugin() != null ? getPlugin().getLearnedBehavior() : null;
+        LearnedBehavior.AimSuggestion suggestion = learned != null
+                ? learned.suggestAim(featureDistance, dyaw, dpitch, targetAngular,
+                        targetMoving, p.isOnGround(), getSkillFactor(), lastAimAngularSpeed,
+                        targetHealthRatio, getPlaystyle().name())
+                : null;
+        if (suggestion != null) {
+            double learnedBlend = learned.getBlend();
+            // Large acquisition flicks and very long shots stay dominated by
+            // the proven heuristic; the learned model is a refinement, not a
+            // replacement for target acquisition.
+            if (Math.abs(dyaw) > 45.0f || featureDistance > 30.0) {
+                learnedBlend *= 0.25;
+            }
+            stepYaw = (float) (stepYaw * (1.0 - learnedBlend) + suggestion.yawStep() * learnedBlend);
+            stepPitch = (float) (stepPitch * (1.0 - learnedBlend) + suggestion.pitchStep() * learnedBlend);
+            if (stepYaw > maxTurnDeg) stepYaw = maxTurnDeg;
+            if (stepYaw < -maxTurnDeg) stepYaw = -maxTurnDeg;
+            if (stepPitch > maxPitchDeg) stepPitch = maxPitchDeg;
+            if (stepPitch < -maxPitchDeg) stepPitch = -maxPitchDeg;
+        }
+        lastAimAngularSpeed = Math.abs(stepYaw) + Math.abs(stepPitch);
 
         float newYaw = curYaw + stepYaw;
         float newPitch = curPitch + stepPitch;

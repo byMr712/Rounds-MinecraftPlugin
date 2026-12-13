@@ -14,7 +14,10 @@ library except `train_card_model.py`, which optionally uses scikit-learn.
 6. `recommend_tuning.py` converts measured human/bot differences into suggested humanization values.
 7. `export_dataset.py` exports human-first CSV datasets.
 8. `export_bc_sequences.py` aligns human state, observation and actions into per-tick frames for behavior cloning.
-9. `train_card_model.py` trains an optional pairwise human card preference model.
+9. `build_behavior_dataset.py` turns `input_raw`, observations and actions into fixed-feature behavior frames.
+10. `train_behavior_model.py` trains the linear aim/shoot policy and writes `behavior_policy.json` plus `behavior_profile.yml`.
+11. `validate_behavior_policy.py` checks feature names, normalization and weight lengths before deployment.
+12. `train_card_model.py` trains an optional pairwise human card preference model.
 
 ## Human-first rule
 
@@ -32,8 +35,16 @@ python tools/analysis/recommend_tuning.py --root plugins/Rounds/record_players_g
 python tools/analysis/card_choice_report.py --root plugins/Rounds/record_players_gameplay_for_training_bots
 python tools/analysis/export_dataset.py --root plugins/Rounds/record_players_gameplay_for_training_bots --out cards.csv --dataset cards
 python tools/analysis/export_bc_sequences.py --root plugins/Rounds/record_players_gameplay_for_training_bots --out bc_frames.jsonl
+python tools/analysis/build_behavior_dataset.py --root plugins/Rounds/record_players_gameplay_for_training_bots --out behavior_frames.jsonl
+python tools/analysis/train_behavior_model.py --frames behavior_frames.jsonl --out plugins/Rounds/behavior/behavior_policy.json --source-root plugins/Rounds/record_players_gameplay_for_training_bots
+python tools/analysis/validate_behavior_policy.py --policy plugins/Rounds/behavior/behavior_policy.json
 ```
 
 The toolkit does not write back into the plugin. Offline model output is a
-report for tuning; the server applies only hand weights and the bounded card
-bandit stored in `bot_card_weights.yml`.
+report for tuning; the server applies only hand weights, the bounded card
+bandit stored in `bot_card_weights.yml`, and an optional learned policy loaded
+from `plugins/Rounds/behavior/behavior_policy.json`.
+
+`train_behavior_model.py` refuses to export a human policy when the dataset has
+no human frames. Use `--allow-bots-only` only to smoke-test the pipeline; the
+plugin keeps such a policy inactive because `require-human-data: true`.

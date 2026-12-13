@@ -904,8 +904,13 @@ Version 2.3 adds an opt-in gameplay telemetry pipeline for offline bot analysis.
 - Layout: `record_players_gameplay_for_training_bots/game_<date>/round_N/players/`, `bots.jsonl.gz`, `cards.jsonl.gz`, `events.jsonl.gz`, plus `meta.json` and `summary.json`.
 - Rates: humans at 10 Hz normally and 20 Hz in combat when `behavior-cloning` is enabled; bots at 5 Hz (10 Hz in combat). The recorder never writes every bot on every tick.
 - For behavior cloning it records the crosshair target, local blocks around the player, the shot `cohort_id` and `bullet_spawn` for human bullets.
-- At round end it writes `behavior_profile` with a derived `style_hint` (`AGGRESSIVE_FLANKER`, `TACTICAL_SNIPER`, `DEFENSIVE_TURTLE`, `ERRATIC_BRAWLER`) and confidence.
+- With `behavior-cloning` enabled, a read-only Netty tap captures inbound movement/look packets. It writes `input_raw` with exact angles, packet arrival time and deltas. This is the maximum precision a server can observe: the vanilla client sends movement about 20 times per second, but packets arrive between ticks and preserve their real timing.
+- For humans it also writes an 8-direction terrain probe (`terrain`) and a NavMesh slice (`navmesh`): walls, drops, cover, nearest node and position inside the zone.
+- At round end it writes `behavior_profile` with a derived `style_hint` (`AGGRESSIVE_FLANKER`, `TACTICAL_SNIPER`, `DEFENSIVE_TURTLE`, `ERRATIC_BRAWLER`), confidence and raw-packet aim-speed percentiles.
 - `tools/analysis/export_bc_sequences.py` builds aligned per-tick frames for offline training.
+- `tools/analysis/build_behavior_dataset.py` builds fixed-feature frames, and `tools/analysis/train_behavior_model.py` trains a linear aim/shoot policy and exports `behavior_policy.json` plus `behavior_profile.yml`.
+- The policy is loaded from `plugins/Rounds/behavior/behavior_policy.json`. It is active only when human data is present (`require-human-data: true`) and is blended with the heuristics through `blend`. Without the file bots behave exactly as before.
+- Policy commands: `/rbot policy status|reload|on|off|blend`. The scripts refuse to train a human policy without real human frames; `--allow-bots-only` is only a pipeline smoke test.
 - Writes are asynchronous with a bounded queue. Overflow drops lines and increments a counter instead of stalling a server tick.
 - Status: `/rdebug training`. Reload settings with `/rdebug reload`.
 - Analysis scripts live in `tools/analysis/`: schema validation, metrics, human versus bot comparison, card reports, CSV export and an optional card-model trainer.

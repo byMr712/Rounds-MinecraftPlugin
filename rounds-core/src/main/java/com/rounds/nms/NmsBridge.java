@@ -1,5 +1,6 @@
 package com.rounds.nms;
 
+import io.netty.channel.Channel;
 import org.bukkit.Location;
 import org.bukkit.World;
 import org.bukkit.entity.Player;
@@ -49,6 +50,14 @@ public interface NmsBridge {
      * Used for the team-colored spectator glow and must be cheap.
      */
     void sendEntityFlags(Player spectator, Player target, byte flags);
+
+    /**
+     * Real client Netty channel of the player, or null for fake players and
+     * unavailable connections. Used only by the read-only telemetry input tap.
+     */
+    default Channel getNettyChannel(Player player) {
+        return null;
+    }
 
     /**
      * Applies the card texture to the given carrier item and returns the modified item.

@@ -141,4 +141,16 @@ public class NmsBridgeImpl implements com.rounds.nms.NmsBridge {
                         java.util.List.of(), java.util.List.of(), java.util.List.of("rounds:card_" + familyId), java.util.List.of()));
         return org.bukkit.craftbukkit.inventory.CraftItemStack.asBukkitCopy(nms);
     }
+
+    @Override
+    public io.netty.channel.Channel getNettyChannel(Player player) {
+        try {
+            if (player == null) return null;
+            ServerPlayer sp = nmsServer().getPlayerList().getPlayer(player.getUniqueId());
+            if (sp == null || sp.connection == null || sp.connection.connection == null) return null;
+            return sp.connection.connection.channel;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
 }

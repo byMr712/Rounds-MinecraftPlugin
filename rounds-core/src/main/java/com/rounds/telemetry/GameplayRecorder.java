@@ -82,7 +82,9 @@ public final class GameplayRecorder {
     private final Map<UUID, Map<String, Double>> lastCardScores = new HashMap<>();
     private final Map<UUID, Map<String, Integer>> lastEffectLevels = new HashMap<>();
     private final Map<UUID, HumanBehaviorStats> humanBehavior = new HashMap<>();
+    private final Map<UUID, RawState> lastRaw = new HashMap<>();
     private boolean behaviorProfilesEmitted;
+    private long rawInputEvents;
     private final Map<UUID, Boolean> lastPursuing = new HashMap<>();
     private final Map<UUID, Boolean> lastCover = new HashMap<>();
     private final Map<UUID, Boolean> lastAmbush = new HashMap<>();
@@ -130,6 +132,9 @@ public final class GameplayRecorder {
     public void start() {
         if (settings.enabled) {
             startSampler();
+            if (plugin.getInputCapture() != null) {
+                plugin.getInputCapture().setEnabled(settings.behaviorCloning);
+            }
         }
     }
 
@@ -138,6 +143,9 @@ public final class GameplayRecorder {
         boolean wasEnabled = settings.enabled;
         long oldPeriod = samplerPeriodTicks;
         settings = next;
+        if (plugin.getInputCapture() != null) {
+            plugin.getInputCapture().setEnabled(next.enabled && next.behaviorCloning);
+        }
         if (!next.enabled) {
             if (active) endGame(null, "recording-disabled");
             stopSampler();
@@ -174,6 +182,9 @@ public final class GameplayRecorder {
     public void shutdown() {
         endGame(null, "plugin-disable");
         stopSampler();
+        if (plugin.getInputCapture() != null) {
+            plugin.getInputCapture().setEnabled(false);
+        }
     }
 
     public void startGame(java.util.Collection<? extends Player> participants) {
@@ -269,7 +280,9 @@ public final class GameplayRecorder {
         lastCardScores.clear();
         lastEffectLevels.clear();
         humanBehavior.clear();
+        lastRaw.clear();
         behaviorProfilesEmitted = false;
+        rawInputEvents = 0;
         lastPursuing.clear();
         lastCover.clear();
         lastAmbush.clear();
@@ -749,7 +762,10 @@ public final class GameplayRecorder {
                 + " queue=" + (roundEvents != null ? roundEvents.getQueueSize() : 0)
                 + " root=" + (rootEvents != null ? rootEvents.getStatus() + "/" + rootEvents.getWritten() : "null")
                 + " round_status=" + (roundEvents != null ? roundEvents.getStatus() : "null")
-                + " humans=" + hasHumans;
+                + " humans=" + hasHumans
+                + " input_taps=" + (plugin.getInputCapture() != null
+                        ? plugin.getInputCapture().stats().taps() : 0)
+                + " raw_events=" + rawInputEvents;
     }
 
     public long totalWritten() {
@@ -775,6 +791,9 @@ public final class GameplayRecorder {
     // ------------------------------------------------------------------
 
     private void sampleTick() {
+        if (plugin.getInputCapture() != null) {
+            plugin.getInputCapture().drainAll(this::recordRawInput);
+        }
         if (!active || !gameOpen) return;
         GameManager gm = plugin.getGameManager();
         if (gm == null || gm.getState() != GameState.PLAYING) return;
@@ -919,11 +938,29 @@ public final class GameplayRecorder {
                     ? living : null;
             LivingEntity aimTarget = crosshairTarget != null ? crosshairTarget : nearest;
             if (aimTarget != null) {
+                Location eye = p.getEyeLocation();
+                double dx = aimTarget.getX() - p.getX();
+                double dy = aimTarget.getEyeLocation().getY() - eye.getY();
+                double dz = aimTarget.getZ() - p.getZ();
+                double horizontal = Math.sqrt(dx * dx + dz * dz);
+                double targetYaw = Math.toDegrees(Math.atan2(-dx, dz));
+                double targetPitch = Math.toDegrees(-Math.atan2(dy, Math.max(0.001, horizontal)));
                 TelemetryJson.Obj aim = base("aim_sample", p)
                         .put("target", actorId(aimTarget))
                         .put("target_name", sanitize(aimTarget.getName()))
                         .put("target_source", crosshairTarget != null ? "crosshair" : "nearest_visible")
-                        .put("distance", round2(p.getEyeLocation().distance(aimTarget.getEyeLocation())))
+                        .put("target_type", aimTarget instanceof Player ? "player" : aimTarget.getType().name())
+                        .put("target_pos", List.of(round2(dx), round2(dy), round2(dz)))
+                        .put("target_velocity", List.of(
+                                round2(aimTarget.getVelocity().getX()),
+                                round2(aimTarget.getVelocity().getY()),
+                                round2(aimTarget.getVelocity().getZ())))
+                        .put("target_health_ratio", round2(aimTarget.getHealth()
+                                / Math.max(1.0, aimTarget.getMaxHealth())))
+                        .put("relative_yaw", round2(normalizeAngle(targetYaw - p.getLocation().getYaw())))
+                        .put("relative_pitch", round2(normalizeAngle(targetPitch - p.getLocation().getPitch())))
+                        .put("crosshair_on_target", crosshairTarget == aimTarget)
+                        .put("distance", round2(eye.distance(aimTarget.getEyeLocation())))
                         .put("aim_error_deg", round2(aimErrorDegrees(p, aimTarget)))
                         .put("target_moving", aimTarget.getVelocity().lengthSquared() > 0.0025)
                         .put("target_sneaking", aimTarget instanceof Player targetPlayer && targetPlayer.isSneaking())
@@ -1111,13 +1148,27 @@ public final class GameplayRecorder {
         List<Object> enemies = new ArrayList<>();
         for (Player e : visible) {
             double dist = p.getEyeLocation().distance(e.getEyeLocation());
+            double dx = e.getX() - p.getX();
+            double dy = e.getEyeLocation().getY() - p.getEyeLocation().getY();
+            double dz = e.getZ() - p.getZ();
+            double horizontal = Math.sqrt(dx * dx + dz * dz);
+            double targetYaw = Math.toDegrees(Math.atan2(-dx, dz));
+            double targetPitch = Math.toDegrees(-Math.atan2(dy, Math.max(0.001, horizontal)));
+            Vector velocity = e.getVelocity();
             enemies.add(TelemetryJson.obj()
                     .put("id", actorId(e))
                     .put("name", sanitize(e.getName()))
+                    .put("position", List.of(round2(dx), round2(dy), round2(dz)))
+                    .put("velocity", List.of(round2(velocity.getX()), round2(velocity.getY()), round2(velocity.getZ())))
                     .put("distance", round2(dist))
+                    .put("height_diff", round2(dy))
                     .put("angle_deg", round2(directionToDegrees(p, e.getLocation())))
+                    .put("relative_yaw", round2(normalizeAngle(targetYaw - p.getLocation().getYaw())))
+                    .put("relative_pitch", round2(normalizeAngle(targetPitch - p.getLocation().getPitch())))
                     .put("has_los", true)
                     .put("in_cover", e.isSneaking())
+                    .put("sneaking", e.isSneaking())
+                    .put("on_ground", e.isOnGround())
                     .put("aiming_at_me", isAimingAt(e, p))
                     .put("hp_estimate", round2(e.getHealth() / Math.max(1.0, e.getMaxHealth()))));
         }
@@ -1168,7 +1219,10 @@ public final class GameplayRecorder {
                 .put("allies", allies)
                 .put("sounds", sounds)
                 .put("crosshair", crosshairObj)
-                .put("world_context", settings.recordWorldContext ? worldContext(p) : null)
+                .put("world_context", settings.recordWorldContext
+                        ? worldContext(p, bot && !settings.recordBotWorldContext) : null)
+                .put("navmesh", settings.recordWorldContext && (!bot || settings.recordBotWorldContext)
+                        ? navMeshContext(p) : null)
                 .put("damage_from_deg", lastDamageDirection.get(p.getUniqueId()))
                 .put("covers", covers)
                 .put("zone_center", locationList(plugin.getGameManager().getCurrentZoneCenter()))
@@ -1238,14 +1292,14 @@ public final class GameplayRecorder {
         return new Crosshair("air", null, null, maxDistance);
     }
 
-    private TelemetryJson.Obj worldContext(Player p) {
+    private TelemetryJson.Obj worldContext(Player p, boolean bot) {
         Location loc = p.getLocation();
         double yaw = Math.toRadians(loc.getYaw());
         double fx = -Math.sin(yaw);
         double fz = Math.cos(yaw);
         double rx = -fz;
         double rz = fx;
-        return TelemetryJson.obj()
+        TelemetryJson.Obj context = TelemetryJson.obj()
                 .put("feet", blockName(loc.clone().subtract(0, 0.2, 0)))
                 .put("body", blockName(loc.clone().add(0, 1.0, 0)))
                 .put("head", blockName(loc.clone().add(0, 1.7, 0)))
@@ -1253,6 +1307,104 @@ public final class GameplayRecorder {
                 .put("left", blockName(loc.clone().add(-rx * 1.2, 0, -rz * 1.2)))
                 .put("right", blockName(loc.clone().add(rx * 1.2, 0, rz * 1.2)))
                 .put("above", blockName(loc.clone().add(0, 2.2, 0)));
+        if (!bot) {
+            context.put("terrain", terrainContext(p));
+        }
+        return context;
+    }
+
+    /**
+     * Compact 8-direction probe of the local terrain. It is intentionally
+     * cheaper than a full voxel snapshot: the model gets walls, drops and cover
+     * in the player's own frame instead of a raw block grid.
+     */
+    private TelemetryJson.Obj terrainContext(Player p) {
+        Location base = p.getLocation();
+        int obstacleMask = 0;
+        int dropMask = 0;
+        int coverMask = 0;
+        List<Double> wallDistances = new ArrayList<>(8);
+        List<String> directions = List.of(
+                "front", "front_right", "right", "back_right",
+                "back", "back_left", "left", "front_left");
+        for (int i = 0; i < 8; i++) {
+            double angle = Math.toRadians(base.getYaw() + i * 45.0);
+            double dx = -Math.sin(angle);
+            double dz = Math.cos(angle);
+            double wall = 4.0;
+            for (double distance = 0.6; distance <= 4.0; distance += 0.4) {
+                Location feet = base.clone().add(dx * distance, 0, dz * distance);
+                if (feet.getBlock().getType().isSolid()
+                        || feet.clone().add(0, 1.0, 0).getBlock().getType().isSolid()
+                        || feet.clone().add(0, 1.7, 0).getBlock().getType().isSolid()) {
+                    wall = distance;
+                    break;
+                }
+            }
+            wallDistances.add(round2(wall));
+            if (wall <= 1.6) obstacleMask |= (1 << i);
+            if (wall <= 2.6) coverMask |= (1 << i);
+
+            Location ahead = base.clone().add(dx * 1.6, 0, dz * 1.6);
+            boolean noFloor = !ahead.clone().subtract(0, 0.25, 0).getBlock().getType().isSolid()
+                    && !ahead.clone().subtract(0, 1.25, 0).getBlock().getType().isSolid()
+                    && !ahead.clone().subtract(0, 3.0, 0).getBlock().getType().isSolid();
+            boolean liquid = ahead.getBlock().isLiquid()
+                    || ahead.clone().subtract(0, 1.0, 0).getBlock().isLiquid();
+            if (noFloor || liquid) dropMask |= (1 << i);
+        }
+        com.rounds.blocks.BlockStorage.ZoneBounds bounds = plugin.getGameManager().getCurrentZoneBounds();
+        boolean insideZone = bounds != null && bounds.contains(base);
+        return TelemetryJson.obj()
+                .put("directions", directions)
+                .put("wall_distance", wallDistances)
+                .put("obstacle_mask", obstacleMask)
+                .put("cover_mask", coverMask)
+                .put("drop_mask", dropMask)
+                .put("obstacle_directions", Integer.bitCount(obstacleMask))
+                .put("cover_directions", Integer.bitCount(coverMask))
+                .put("drop_directions", Integer.bitCount(dropMask))
+                .put("inside_zone", insideZone);
+    }
+
+    private TelemetryJson.Obj navMeshContext(Player p) {
+        com.rounds.bot.ArenaNavMesh mesh = plugin.getBotManager() != null
+                ? plugin.getBotManager().getNavMesh() : null;
+        if (mesh == null || mesh.isEmpty()) return null;
+        com.rounds.bot.ArenaNavMesh.NavNode nearest = mesh.getNearestNode(p.getLocation());
+        int covers = 0;
+        double nearestCover = 99.0;
+        for (com.rounds.bot.ArenaNavMesh.NavNode node : mesh.getCoverNodes()) {
+            double distance = node.loc.distance(p.getLocation());
+            if (distance <= 8.0) covers++;
+            if (distance < nearestCover) nearestCover = distance;
+        }
+        com.rounds.blocks.BlockStorage.ZoneBounds bounds = plugin.getGameManager().getCurrentZoneBounds();
+        TelemetryJson.Obj zone = null;
+        double edgeDistance = 0.0;
+        double relativeX = 0.0;
+        double relativeZ = 0.0;
+        if (bounds != null) {
+            edgeDistance = Math.min(Math.min(p.getX() - bounds.minX, bounds.maxX - p.getX()),
+                    Math.min(p.getZ() - bounds.minZ, bounds.maxZ - p.getZ()));
+            relativeX = (p.getX() - bounds.minX) / Math.max(1.0, bounds.width());
+            relativeZ = (p.getZ() - bounds.minZ) / Math.max(1.0, bounds.depth());
+            zone = TelemetryJson.obj()
+                    .put("min_x", bounds.minX).put("max_x", bounds.maxX)
+                    .put("min_z", bounds.minZ).put("max_z", bounds.maxZ)
+                    .put("width", bounds.width()).put("depth", bounds.depth());
+        }
+        return TelemetryJson.obj()
+                .put("nodes", mesh.getAllNodes().size())
+                .put("nearest_node", nearest != null ? nearest.id : null)
+                .put("nearest_distance", nearest != null
+                        ? round2(Math.sqrt(nearest.distanceSquared(p.getLocation()))) : null)
+                .put("cover_nodes_8m", covers)
+                .put("nearest_cover_m", nearestCover < 99.0 ? round2(nearestCover) : null)
+                .put("zone", zone)
+                .put("distance_to_edge", round2(Math.max(0.0, edgeDistance)))
+                .put("zone_relative_x", round2(relativeX))
+                .put("zone_relative_z", round2(relativeZ));
     }
 
     private String blockName(Location loc) {
@@ -1306,12 +1458,70 @@ public final class GameplayRecorder {
                     .put("shots_per_minute", round2(stats.shots / minutes))
                     .put("strafe_changes_per_minute", round2(stats.strafeChanges / minutes))
                     .put("aim_speed_avg_deg", stats.averageAimSpeed())
+                    .put("raw_packets", stats.rawPackets)
+                    .put("packet_interval_avg_ms", stats.averagePacketIntervalMs())
+                    .put("raw_aim_speed_avg_deg_s", stats.averageRawAimSpeed())
+                    .put("aim_speed_p50_deg_s", stats.percentileAimSpeed(0.50))
+                    .put("aim_speed_p90_deg_s", stats.percentileAimSpeed(0.90))
+                    .put("aim_speed_p99_deg_s", stats.percentileAimSpeed(0.99))
+                    .put("aim_speed_max_deg_s", round2(stats.maxAimSpeed))
+                    .put("flick_count", stats.flicks)
+                    .put("flick_ratio", stats.rawPackets > 0
+                            ? round2(stats.flicks / (double) stats.rawPackets) : 0.0)
+                    .put("has_raw_input", stats.rawPackets > 0)
                     .put("style_hint", stats.styleHint())
                     .put("style_confidence", stats.styleConfidence())
                     .put("derived", true);
             actorEvent(player, ev);
             roundEvent(ev);
         }
+    }
+
+    private void recordRawInput(RawInput frame) {
+        if (!active || frame == null || !settings.recordHumans || !settings.behaviorCloning) return;
+        Player player = Bukkit.getPlayer(frame.playerId());
+        if (player == null || !player.isOnline() || isBot(player)) return;
+        if (player.getGameMode() == GameMode.SPECTATOR) return;
+        GameManager gm = plugin.getGameManager();
+        if (gm == null || gm.getState() != GameState.PLAYING || !gm.isTargetable(player)) return;
+
+        RawState previous = lastRaw.put(frame.playerId(),
+                new RawState(frame.nanoTime(), frame.x(), frame.y(), frame.z(), frame.yaw(), frame.pitch()));
+        long lagMs = Math.max(0L, (System.nanoTime() - frame.nanoTime()) / 1_000_000L);
+        long timestamp = System.currentTimeMillis() - lagMs;
+        double dtMs = previous != null ? (frame.nanoTime() - previous.nanoTime) / 1_000_000.0 : 0.0;
+        double dx = previous != null ? frame.x() - previous.x : 0.0;
+        double dy = previous != null ? frame.y() - previous.y : 0.0;
+        double dz = previous != null ? frame.z() - previous.z : 0.0;
+        double dyaw = previous != null ? normalizeAngle(frame.yaw() - previous.yaw) : 0.0;
+        double dpitch = previous != null ? normalizeAngle(frame.pitch() - previous.pitch) : 0.0;
+        double dtSec = dtMs / 1000.0;
+        double angularSpeed = dtSec > 1e-6 ? (Math.abs(dyaw) + Math.abs(dpitch)) / dtSec : 0.0;
+
+        TelemetryJson.Obj event = base("input_raw", player)
+                .put("seq", frame.sequence())
+                .put("nano_time", frame.nanoTime())
+                .put("ts_ms", timestamp)
+                .put("arrival_lag_ms", lagMs)
+                .put("dt_ms", round3(dtMs))
+                .put("x", round2(frame.x()))
+                .put("y", round2(frame.y()))
+                .put("z", round2(frame.z()))
+                .put("yaw", round2(frame.yaw()))
+                .put("pitch", round2(frame.pitch()))
+                .put("dx", round2(dx))
+                .put("dy", round2(dy))
+                .put("dz", round2(dz))
+                .put("dyaw", round2(dyaw))
+                .put("dpitch", round2(dpitch))
+                .put("angular_speed_deg_s", round2(angularSpeed))
+                .put("on_ground", frame.onGround())
+                .put("has_pos", frame.hasPos())
+                .put("has_rot", frame.hasRot())
+                .put("packet", frame.packetType());
+        actorEvent(player, event);
+        rawInputEvents++;
+        behavior(player).rawInput(dtMs, dyaw, dpitch, angularSpeed);
     }
 
     private int samplesForHz(int hz) {
@@ -1477,7 +1687,10 @@ public final class GameplayRecorder {
                 .put("heap_used_mb", Runtime.getRuntime().totalMemory() / 1024 / 1024)
                 .put("heap_max_mb", Runtime.getRuntime().maxMemory() / 1024 / 1024)
                 .put("telemetry_written", totalWritten())
-                .put("telemetry_dropped", totalDropped());
+                .put("telemetry_dropped", totalDropped())
+                .put("raw_input_events", rawInputEvents)
+                .put("input_taps", plugin.getInputCapture() != null
+                        ? plugin.getInputCapture().stats().taps() : 0);
         gameEvent(ev);
         gameEvent(base("record_status", null)
                 .put("written", totalWritten())
@@ -1502,6 +1715,11 @@ public final class GameplayRecorder {
                 .put("duration_ms", Math.max(0L, System.currentTimeMillis() - gameStartMs))
                 .put("human_lines", humanLines)
                 .put("bot_lines", botLines)
+                .put("raw_input_events", rawInputEvents)
+                .put("input_taps", plugin.getInputCapture() != null
+                        ? plugin.getInputCapture().stats().taps() : 0)
+                .put("behavior_cloning", settings.behaviorCloning)
+                .put("telemetry_features", "raw_input_v1")
                 .put("dropped_lines", totalDropped())
                 .put("status", "complete");
         writeDirect(new File(gameDir, "summary.json"), summary.json());
@@ -1534,6 +1752,8 @@ public final class GameplayRecorder {
                 .put("participants", list)
                 .put("has_humans", hasHumans)
                 .put("debug_only", !hasHumans)
+                .put("behavior_cloning", settings.behaviorCloning)
+                .put("telemetry_features", "raw_input_v1")
                 .put("anonymize_uuids", settings.anonymizeUuids);
     }
 
@@ -1729,6 +1949,11 @@ public final class GameplayRecorder {
         return Math.round(value * 100.0) / 100.0;
     }
 
+    private static double round3(double value) {
+        if (Double.isNaN(value) || Double.isInfinite(value)) return 0.0;
+        return Math.round(value * 1000.0) / 1000.0;
+    }
+
     private static String sanitize(String name) {
         if (name == null) return "unknown";
         String clean = name.replaceAll("[^A-Za-z0-9_.-]", "_");
@@ -1822,6 +2047,49 @@ public final class GameplayRecorder {
         double samples;
         int lastDirX;
         int lastDirZ;
+        int rawPackets;
+        double rawIntervalSum;
+        int rawIntervalSamples;
+        double rawAimSpeedSum;
+        int rawAimSpeedSamples;
+        double maxAimSpeed;
+        int flicks;
+        final double[] rawSpeeds = new double[2048];
+        int rawSpeedCount;
+        int rawSpeedIndex;
+
+        void rawInput(double dtMs, double dyaw, double dpitch, double angularSpeed) {
+            rawPackets++;
+            if (dtMs <= 0.5 || dtMs > 250.0) return;
+            rawIntervalSum += dtMs;
+            rawIntervalSamples++;
+            rawAimSpeedSum += angularSpeed;
+            rawAimSpeedSamples++;
+            rawSpeeds[rawSpeedIndex++ % rawSpeeds.length] = angularSpeed;
+            if (rawSpeedCount < rawSpeeds.length) rawSpeedCount++;
+            if (angularSpeed > maxAimSpeed) maxAimSpeed = angularSpeed;
+            if (angularSpeed >= 400.0) flicks++;
+        }
+
+        double averagePacketIntervalMs() {
+            return rawIntervalSamples > 0
+                    ? Math.round((rawIntervalSum / rawIntervalSamples) * 100.0) / 100.0 : 0.0;
+        }
+
+        double averageRawAimSpeed() {
+            return rawAimSpeedSamples > 0
+                    ? Math.round((rawAimSpeedSum / rawAimSpeedSamples) * 100.0) / 100.0 : 0.0;
+        }
+
+        double percentileAimSpeed(double percentile) {
+            if (rawSpeedCount == 0) return 0.0;
+            double[] copy = new double[rawSpeedCount];
+            System.arraycopy(rawSpeeds, 0, copy, 0, rawSpeedCount);
+            java.util.Arrays.sort(copy);
+            int index = (int) Math.round(percentile * (copy.length - 1));
+            index = Math.max(0, Math.min(copy.length - 1, index));
+            return Math.round(copy[index] * 100.0) / 100.0;
+        }
 
         void movement(double dx, double dz, double lookDegrees) {
             movementSamples++;
@@ -1865,6 +2133,7 @@ public final class GameplayRecorder {
     private record Crosshair(String kind, Entity entity, String blockType, double distance) {}
     private record Sample(double x, double y, double z, float yaw, float pitch, long timeMs,
                           long tick, double hp, boolean onGround) {}
+    private record RawState(long nanoTime, double x, double y, double z, float yaw, float pitch) {}
     private record DraftInfo(List<Card> cards, long startedMs, boolean auto) {}
     private record SoundRecord(String kind, double direction, double distance, long timeMs) {}
     private static final class BotStuckState {

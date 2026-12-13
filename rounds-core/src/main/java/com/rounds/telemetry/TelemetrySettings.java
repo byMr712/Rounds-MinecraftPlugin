@@ -31,6 +31,7 @@ public final class TelemetrySettings {
     public final int humanCombatHz;
     public final boolean recordCrosshair;
     public final boolean recordWorldContext;
+    public final boolean recordBotWorldContext;
     public final boolean recordHumanBullets;
     public final boolean recordStyleProfile;
 
@@ -59,6 +60,7 @@ public final class TelemetrySettings {
         this.humanCombatHz = Math.max(10, Math.min(20, c.getInt(p + "behavior-cloning.human-combat-hz", 20)));
         this.recordCrosshair = c.getBoolean(p + "behavior-cloning.record-crosshair", true);
         this.recordWorldContext = c.getBoolean(p + "behavior-cloning.record-world-context", true);
+        this.recordBotWorldContext = c.getBoolean(p + "behavior-cloning.record-bot-world-context", false);
         this.recordHumanBullets = c.getBoolean(p + "behavior-cloning.record-human-bullets", true);
         this.recordStyleProfile = c.getBoolean(p + "behavior-cloning.record-style-profile", true);
     }

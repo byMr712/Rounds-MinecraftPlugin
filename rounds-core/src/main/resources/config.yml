@@ -39,6 +39,9 @@ training-recording:
     record-crosshair: true
     # Record the blocks immediately around the player.
     record-world-context: true
+    # Also record the expensive 8-direction terrain/NavMesh probe for bots.
+    # Keep false for large bot games; it is primarily a baseline/debug switch.
+    record-bot-world-context: false
     # Record bullet spawns for humans even when general P2 bullets are off.
     record-human-bullets: true
     # Emit a round-level behavior profile with a derived style hint.
@@ -176,6 +179,23 @@ bots:
     idle-look-chance: 0.02
     # Card draft exploration rate (0.0 = always best card, 1.0 = random)
     card-exploration: 0.12
+  # Offline behavior-cloning policy trained from human telemetry.
+  # The plugin only evaluates the exported linear model; training is done by
+  # tools/analysis/train_behavior_model.py. Without a model bots keep the
+  # hand-written heuristics.
+  learned-behavior:
+    enabled: true
+    auto-load: true
+    file: behavior/behavior_policy.json
+    # 0.0 = pure heuristics, 1.0 = pure learned aim. 0.35 is a safe blend.
+    blend: 0.35
+    # Hard per-tick clamp for the learned aim contribution.
+    max-turn-deg: 30.0
+    # Never activate a model that contains only bot baseline data.
+    require-human-data: true
+    # Optional learned trigger discipline. Off by default because it can
+    # suppress shots while the model is still being evaluated.
+    apply-shoot-probability: false
 
 # ==============================================================================
 # ARENA INTERACTIVE BLOCKS

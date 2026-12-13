@@ -20,6 +20,7 @@ REQUIRED_BY_TYPE = {
     "observation": ("enemies", "allies", "scores"),
     "move_intent": ("dx", "dz"),
     "look_delta": ("dyaw", "dpitch"),
+    "input_raw": ("nano_time", "dt_ms", "yaw", "pitch", "has_rot", "packet"),
     "shoot": ("ammo_before", "ammo_after"),
     "bullet_spawn": ("bullet_id", "spawn", "dir"),
     "bullet_hit": ("bullet_id", "damage"),

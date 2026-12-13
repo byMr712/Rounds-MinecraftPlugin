@@ -141,4 +141,16 @@ public class NmsBridgeImpl implements com.rounds.nms.NmsBridge {
         org.bukkit.Bukkit.getLogger().info("[RoundsCard] item_model applied familyId=" + familyId);
         return org.bukkit.craftbukkit.inventory.CraftItemStack.asBukkitCopy(nms);
     }
+
+    @Override
+    public io.netty.channel.Channel getNettyChannel(Player player) {
+        try {
+            if (player == null) return null;
+            ServerPlayer sp = nmsServer().getPlayerList().getPlayer(player.getUniqueId());
+            if (sp == null || sp.connection == null || sp.connection.connection == null) return null;
+            return sp.connection.connection.channel;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
 }

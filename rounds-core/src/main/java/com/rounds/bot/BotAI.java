@@ -970,7 +970,7 @@ public class BotAI extends BukkitRunnable {
                 if (targetCurrentlyVisible && currentTarget != null && !isTeammate(player, currentTarget) && hasClearLineOfFire(player, currentTarget)) {
                     // AMBUSH TRIGGERED: aim with natural high-alert reaction rather than 50 deg instant snap
                     CombatProfile profile = getProfile();
-                    bot.aimAt(currentTarget.getEyeLocation(), profile.turnSpeed * 1.3f, profile.aimInaccuracy * 0.5f);
+                    bot.aimAtEntity(currentTarget, currentTarget.getEyeLocation(), profile.turnSpeed * 1.3f, profile.aimInaccuracy * 0.5f);
                     if (bot.hasGun() && reactionTicks <= 0) {
                         bot.shoot();
                         shootCooldown = profile.minShootCooldown;
@@ -1228,7 +1228,7 @@ public class BotAI extends BukkitRunnable {
                     } else {
                         moveCombatRel(u1_x * (0.24 * speedMult) + p1_x * (currentStrafeVal * strafeSpeed * 0.3), u1_z * (0.24 * speedMult) + p1_z * (currentStrafeVal * strafeSpeed * 0.3));
                     }
-                    bot.aimAt(p2Loc, turnSpeed, aimInaccuracy);
+                    bot.aimAtEntity(target, p2Loc, turnSpeed, aimInaccuracy);
                     if (shootCooldown <= 0 && canShootAtTarget && reactionTicks <= 0) {
                         bot.shoot();
                         shootCooldown = minShootCooldown;
@@ -1239,7 +1239,7 @@ public class BotAI extends BukkitRunnable {
                     if (tickCount % 30 == 0 && hasLos && ThreadLocalRandom.current().nextDouble() < factor) {
                         bot.block();
                     }
-                    bot.aimAt(p2Loc, turnSpeed * 0.8f, aimInaccuracy);
+                    bot.aimAtEntity(target, p2Loc, turnSpeed * 0.8f, aimInaccuracy);
                     if (shootCooldown <= 0 && canShootAtTarget && tickCount % 2 == 0 && reactionTicks <= 0) {
                         bot.shoot();
                         shootCooldown = minShootCooldown;
@@ -1250,7 +1250,7 @@ public class BotAI extends BukkitRunnable {
                         bot.block();
                     }
                     moveCombatRel(p1_x * (currentStrafeVal * strafeSpeed * 0.6), p1_z * (currentStrafeVal * strafeSpeed * 0.6));
-                    bot.aimAt(p2Loc, turnSpeed * 0.7f, aimInaccuracy);
+                    bot.aimAtEntity(target, p2Loc, turnSpeed * 0.7f, aimInaccuracy);
                     if (shootCooldown <= 0 && canShootAtTarget && reactionTicks <= 0) {
                         bot.shoot();
                         shootCooldown = minShootCooldown;
@@ -1262,7 +1262,7 @@ public class BotAI extends BukkitRunnable {
                     } else {
                         moveCombatRel(0.0, 0.0);
                     }
-                    bot.aimAt(p2Loc, turnSpeed * 0.7f, aimInaccuracy * 0.7f);
+                    bot.aimAtEntity(target, p2Loc, turnSpeed * 0.7f, aimInaccuracy * 0.7f);
                     if (shootCooldown <= 0 && canShootAtTarget && reactionTicks <= 0) {
                         bot.shoot();
                         shootCooldown = minShootCooldown;
@@ -1270,7 +1270,7 @@ public class BotAI extends BukkitRunnable {
                 }
                 case STRAFE, BALANCED -> {
                     moveCombatRel(p1_x * (currentStrafeVal * strafeSpeed) + u1_x * (0.03 * speedMult), p1_z * (currentStrafeVal * strafeSpeed) + u1_z * (0.03 * speedMult));
-                    bot.aimAt(p2Loc, turnSpeed, aimInaccuracy);
+                    bot.aimAtEntity(target, p2Loc, turnSpeed, aimInaccuracy);
                     if (shootCooldown <= 0 && canShootAtTarget && reactionTicks <= 0) {
                         bot.shoot();
                         shootCooldown = minShootCooldown;

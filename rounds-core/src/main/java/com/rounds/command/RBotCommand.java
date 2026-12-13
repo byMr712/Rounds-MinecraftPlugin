@@ -18,7 +18,8 @@ public class RBotCommand implements CommandExecutor, TabCompleter {
 
     private final BotManager botManager;
 
-    private static final List<String> ROOT_ACTIONS = Arrays.asList("spawn", "despawn", "list", "level");
+    private static final List<String> ROOT_ACTIONS = Arrays.asList("spawn", "despawn", "list", "level", "policy");
+    private static final List<String> POLICY_ACTIONS = Arrays.asList("status", "reload", "on", "off", "blend");
     private static final List<String> BOT_ACTIONS = Arrays.asList("level", "strategy");
     private static final List<String> TEAMS = Arrays.asList("BLUE", "RED", "YELLOW", "GREEN", "NONE");
     private static final List<String> STRATEGIES = Arrays.asList(
@@ -200,6 +201,52 @@ public class RBotCommand implements CommandExecutor, TabCompleter {
                 }
                 return true;
             }
+            case "policy", "behavior", "learning" -> {
+                com.rounds.bot.LearnedBehavior learned = botManager.getPlugin().getLearnedBehavior();
+                if (learned == null) {
+                    sender.sendMessage(ChatColor.RED + "[RoundsBot] Learned behavior is not initialized.");
+                    return true;
+                }
+                String action = args.length >= 2 ? args[1].toLowerCase() : "status";
+                switch (action) {
+                    case "status" -> sender.sendMessage(ChatColor.GOLD + "[RoundsBot] Learned behavior: "
+                            + ChatColor.GRAY + learned.status());
+                    case "reload" -> {
+                        learned.reload();
+                        sender.sendMessage(ChatColor.GREEN + "[RoundsBot] Policy reloaded: "
+                                + ChatColor.GRAY + learned.status());
+                    }
+                    case "on" -> {
+                        learned.setEnabled(true);
+                        sender.sendMessage(ChatColor.GREEN + "[RoundsBot] Learned behavior enabled. "
+                                + ChatColor.GRAY + learned.status());
+                    }
+                    case "off" -> {
+                        learned.setEnabled(false);
+                        sender.sendMessage(ChatColor.YELLOW + "[RoundsBot] Learned behavior disabled; using heuristics.");
+                    }
+                    case "blend" -> {
+                        if (args.length < 3) {
+                            sender.sendMessage(ChatColor.RED + "Usage: /rbot policy blend <0.0..1.0>");
+                            return true;
+                        }
+                        try {
+                            double blend = Double.parseDouble(args[2]);
+                            if (blend < 0.0 || blend > 1.0) {
+                                sender.sendMessage(ChatColor.RED + "Blend must be between 0.0 and 1.0.");
+                                return true;
+                            }
+                            learned.setBlend(blend);
+                            sender.sendMessage(ChatColor.GREEN + "[RoundsBot] Learned aim blend set to " + blend);
+                        } catch (NumberFormatException e) {
+                            sender.sendMessage(ChatColor.RED + "Invalid blend: " + args[2]);
+                        }
+                    }
+                    default -> sender.sendMessage(ChatColor.RED
+                            + "Usage: /rbot policy <status|reload|on|off|blend>");
+                }
+                return true;
+            }
             default -> {
                 // Check if first arg is an active bot name
                 FakeBot bot = botManager.getBot(first);
@@ -272,6 +319,7 @@ public class RBotCommand implements CommandExecutor, TabCompleter {
         sender.sendMessage(ChatColor.YELLOW + "/rbot list " + ChatColor.GRAY + "- List active bots & difficulty levels");
         sender.sendMessage(ChatColor.YELLOW + "/rbot <name> level [1..10] " + ChatColor.GRAY + "- Set/view bot difficulty level (1..10)");
         sender.sendMessage(ChatColor.YELLOW + "/rbot <name> strategy <flanker|sniper|turtle|brawler> " + ChatColor.GRAY + "- Set combat playstyle");
+        sender.sendMessage(ChatColor.YELLOW + "/rbot policy <status|reload|on|off|blend> " + ChatColor.GRAY + "- Learned behavior-cloning policy");
     }
 
     @Override
@@ -303,6 +351,9 @@ public class RBotCommand implements CommandExecutor, TabCompleter {
                 List<String> botNames = botManager.getBots().stream().map(FakeBot::getName).collect(Collectors.toList());
                 return filterStartsWith(botNames, current);
             }
+            if (args[0].equalsIgnoreCase("policy")) {
+                return filterStartsWith(POLICY_ACTIONS, current);
+            }
             FakeBot bot = botManager.getBot(args[0]);
             if (bot != null) {
                 return filterStartsWith(BOT_ACTIONS, current);
@@ -325,6 +376,9 @@ public class RBotCommand implements CommandExecutor, TabCompleter {
             }
             if (args[0].equalsIgnoreCase("level")) {
                 return filterStartsWith(LEVELS, current);
+            }
+            if (args[0].equalsIgnoreCase("policy") && args[1].equalsIgnoreCase("blend")) {
+                return filterStartsWith(Arrays.asList("0.1", "0.25", "0.35", "0.5", "0.75", "1.0"), current);
             }
             FakeBot bot = botManager.getBot(args[0]);
             if (bot != null) {

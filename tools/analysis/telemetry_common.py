@@ -18,7 +18,8 @@ from typing import Iterable, Iterator
 def open_jsonl(path: Path):
     if str(path).endswith(".gz"):
         return gzip.open(path, "rt", encoding="utf-8")
-    return path.open("r", encoding="utf-8")
+    # Tolerate a UTF-8 BOM from hand-edited or Windows-generated files.
+    return path.open("r", encoding="utf-8-sig")
 
 
 def iter_jsonl(path: Path) -> Iterator[dict]:
@@ -57,6 +58,9 @@ def iter_events(root: Path, dedupe: bool = True) -> Iterator[dict]:
                 key = (
                     event.get("game"), event.get("round"), event.get("tick"),
                     event.get("ts_ms"), event.get("type"), event.get("actor"),
+                    # Packet-level events can share a millisecond and a server
+                    # tick; preserve them by sequence/nanotime.
+                    event.get("nano_time"), event.get("seq"),
                 )
                 if key in seen:
                     continue

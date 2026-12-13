@@ -32,6 +32,8 @@ public class RoundsPlugin extends JavaPlugin {
     private com.rounds.music.RoundMusicManager roundMusicManager;
     private BlockListener blockListener;
     private BotManager botManager;
+    private com.rounds.telemetry.GameplayRecorder telemetry;
+    private com.rounds.bot.BotCardEvaluator botCardEvaluator;
     private com.rounds.api.impl.CustomDataManager customDataManager;
     private com.rounds.api.impl.RoundsServiceImpl roundsService;
 
@@ -61,6 +63,7 @@ public class RoundsPlugin extends JavaPlugin {
         playerDataManager = new PlayerDataManager(this);
         cardManager = new CardManager(this);
         gameManager = new GameManager(this);
+        telemetry = new com.rounds.telemetry.GameplayRecorder(this);
         com.rounds.map.MapAutoPatcher.checkAndPatch(this, null, false, null);
         // Entities of the lobby chunk may not be registered yet during onEnable,
         // so refresh the localized map labels one tick later as well.
@@ -71,6 +74,8 @@ public class RoundsPlugin extends JavaPlugin {
         cardDisplayManager = new CardDisplayManager(this);
         roundMusicManager = new com.rounds.music.RoundMusicManager(this);
         botManager = new BotManager(this);
+        botCardEvaluator = new com.rounds.bot.BotCardEvaluator(this);
+        telemetry.start();
 
         DebugCommands.register(this);
         GunItem.register(this);
@@ -97,6 +102,7 @@ public class RoundsPlugin extends JavaPlugin {
         getServer().getPluginManager().registerEvents(new RoundsEntities(), this);
         getServer().getPluginManager().registerEvents(new JumpListener(this), this);
         getServer().getPluginManager().registerEvents(new com.rounds.listener.LegendaryEffects(this), this);
+        getServer().getPluginManager().registerEvents(new com.rounds.telemetry.TelemetryListener(this), this);
 
         // Load declarative YAML cards
         new com.rounds.api.impl.YamlCustomCardLoader(this).loadCustomCards();
@@ -123,6 +129,12 @@ public class RoundsPlugin extends JavaPlugin {
             com.rounds.debug.DebugSession.clear();
         }
         com.rounds.metrics.RoundsMetrics.shutdown();
+        if (telemetry != null) {
+            telemetry.shutdown();
+        }
+        if (botCardEvaluator != null) {
+            botCardEvaluator.shutdown();
+        }
         if (botManager != null) {
             botManager.despawnAll();
         }
@@ -163,6 +175,8 @@ public class RoundsPlugin extends JavaPlugin {
     public com.rounds.music.RoundMusicManager getRoundMusicManager() { return roundMusicManager; }
     public BlockListener getBlockListener() { return blockListener; }
     public BotManager getBotManager() { return botManager; }
+    public com.rounds.telemetry.GameplayRecorder getTelemetry() { return telemetry; }
+    public com.rounds.bot.BotCardEvaluator getBotCardEvaluator() { return botCardEvaluator; }
     public com.rounds.api.impl.CustomDataManager getCustomDataManager() { return customDataManager; }
     public com.rounds.api.impl.RoundsServiceImpl getRoundsService() { return roundsService; }
 }

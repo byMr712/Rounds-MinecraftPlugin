@@ -8,6 +8,36 @@
 language: EN_en
 
 # ==============================================================================
+# DEVELOPER TELEMETRY (DISABLED BY DEFAULT)
+# ==============================================================================
+# Record gameplay of real players for offline bot training.
+# Real players are the target dataset; bots are only a comparison baseline.
+# No chat, IP addresses, passwords or credentials are recorded.
+# Enabling this may consume significant disk space. Keep it disabled on public servers.
+record_players_gameplay_for_training_bots: false
+
+training-recording:
+  # Humans are the primary dataset and should stay enabled.
+  record-humans: true
+  sample-rate-human-hz: 10
+  observation-rate-human-hz: 10
+  # Bots are a control group, not a replacement for human data.
+  record-bots: true
+  sample-rate-bot-hz: 5
+  observation-rate-bot-hz: 5
+  observation-rate-bot-combat-hz: 10
+  record-observations: true
+  record-bot-candidates: true
+  record-p1-events: true
+  record-p2-events: false
+  max-queue-size: 10000
+  gzip-on-close: true
+  max-games-keep: 50
+  anonymize-uuids: true
+  record-chat: false
+  max-bots-sampled-per-tick: 60
+
+# ==============================================================================
 # DEFAULT PLAYER STATS
 # ==============================================================================
 # Base statistics assigned to each player at the start of a round before cards apply.
@@ -117,6 +147,22 @@ bots:
     chance: 0.50
     # Minimum bot difficulty level (1-10) required to anticipate and parry jump pads
     min-level: 5
+  # Humanization parameters. These add natural variance instead of perfect machine behaviour.
+  humanization:
+    # Random reaction-time jitter in milliseconds
+    reaction-jitter-ms: 55
+    # Chance of a long human-like reaction pause
+    reaction-long-tail-chance: 0.08
+    # Extra duration of the long-tail pause in milliseconds
+    reaction-long-tail-ms: 220
+    # Global multiplier for bot aim error (higher = less accurate)
+    aim-error-multiplier: 1.15
+    # Per-bot strafe interval variance
+    strafe-jitter: 0.15
+    # Chance of a short idle look-around while patrolling
+    idle-look-chance: 0.02
+    # Card draft exploration rate (0.0 = always best card, 1.0 = random)
+    card-exploration: 0.12
 
 # ==============================================================================
 # ARENA INTERACTIVE BLOCKS

@@ -324,6 +324,7 @@ public class CardDisplayManager implements Listener {
         final Set<Location> fakeBarriers = new HashSet<>();
         final long createdAt = System.currentTimeMillis();
         int hovered = -1;
+        long hoverStartedMs = System.currentTimeMillis();
 
         BukkitTask tickTask;
         BukkitTask carouselTask;
@@ -519,7 +520,15 @@ public class CardDisplayManager implements Listener {
                     if (t < bestT) { bestT = t; best = i; }
                 }
             }
+            int previous = hovered;
             hovered = best;
+            if (previous != hovered) {
+                long now = System.currentTimeMillis();
+                if (previous >= 0 && previous < cards.size()) {
+                    plugin.getTelemetry().onCardHover(player, cards.get(previous), Math.max(0L, now - hoverStartedMs));
+                }
+                hoverStartedMs = now;
+            }
         }
 
         void spawnFireParticles() {

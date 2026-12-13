@@ -197,6 +197,7 @@ public class DebugCommands implements CommandExecutor, TabCompleter {
             case "cards" -> handleCards(sender, args);
             case "resetstats" -> handleResetStats(sender, args);
             case "reload" -> handleReload(sender);
+            case "training" -> handleTraining(sender);
             case "giveblocks" -> handleBlocks(sender, args);
             case "setlobby" -> handleSetLobby(sender);
             case "jumppos1" -> handleJumpPos(sender, 1);
@@ -271,6 +272,7 @@ public class DebugCommands implements CommandExecutor, TabCompleter {
         boxKv(sender, "/rdebug heal [amount]", Messages.get("debug.help-heal"));
         boxKv(sender, "/rdebug resetstats", Messages.get("debug.help-resetstats"));
         boxKv(sender, "/rdebug reload", Messages.get("debug.help-reload"));
+        boxKv(sender, "/rdebug training", "Статус записи игрового процесса для обучения ботов");
 
         boxSection(sender, R, Messages.get("debug.help-section-placeholders"));
         boxKv(sender, "/rdebug placeholders", Messages.get("debug.help-placeholders"));
@@ -1501,8 +1503,20 @@ public class DebugCommands implements CommandExecutor, TabCompleter {
         plugin.getRoundsConfig().reload();
         Messages.reload();
         plugin.getCardManager().reload();
+        plugin.getTelemetry().reloadSettings();
+        plugin.getBotCardEvaluator().reload();
         com.rounds.map.MapAutoPatcher.applyMapTextDisplaysAllWorlds();
         sender.sendMessage(ChatColor.GREEN + Messages.get("command.cards-reloaded", plugin.getCardManager().getRegistry().getAllCards().size()));
+    }
+
+    private void handleTraining(CommandSender sender) {
+        if (!sender.hasPermission("rounds.admin") && !sender.isOp()) {
+            sender.sendMessage(ChatColor.RED + Messages.get("command.no-permission"));
+            return;
+        }
+        sender.sendMessage(ChatColor.GOLD + "[Training] " + ChatColor.GRAY + plugin.getTelemetry().statusLine());
+        sender.sendMessage(ChatColor.GRAY + "record_players_gameplay_for_training_bots="
+                + plugin.getTelemetry().isEnabled());
     }
 
     private void handleBlocks(CommandSender sender, String[] args) {
@@ -1620,7 +1634,7 @@ public class DebugCommands implements CommandExecutor, TabCompleter {
         "help", "start", "stop", "status", "rounds", "info",
         "givegun", "cards", "giveblocks", "join", "freeplay", "autodeath",
         "stats", "statsend", "setteam", "setlanguage", "effect", "heal",
-        "resetstats", "reload", "setlobby",
+        "resetstats", "reload", "training", "setlobby",
         "jumppos1", "jumppos2", "jumpset", "uppos1", "uppos2", "upset",
         "wheel", "tab", "bot", "draft", "cardchoicetime", "bossbar", "debug", "music", "screenindicators", "patchmap"
     );

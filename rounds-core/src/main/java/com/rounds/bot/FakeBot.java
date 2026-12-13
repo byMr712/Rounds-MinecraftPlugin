@@ -48,6 +48,9 @@ public class FakeBot {
     private float targetDriftYaw = 0f;
     private float targetDriftPitch = 0f;
     private int driftTicks = 0;
+    private final double personaAimMultiplier = ThreadLocalRandom.current().nextDouble(0.85, 1.20);
+    private final double personaReactionMultiplier = ThreadLocalRandom.current().nextDouble(0.85, 1.25);
+    private final double personaStrafeMultiplier = ThreadLocalRandom.current().nextDouble(0.88, 1.15);
 
     public double getVelY() {
         return velY;
@@ -59,6 +62,14 @@ public class FakeBot {
 
     public double getImpulseZ() {
         return impulseZ;
+    }
+
+    public double getCurrentMoveX() {
+        return currentMoveX;
+    }
+
+    public double getCurrentMoveZ() {
+        return currentMoveZ;
     }
 
     public boolean isPadLaunched() {
@@ -226,6 +237,18 @@ public class FakeBot {
 
     public double getSkillFactor() {
         return this.level / 10.0;
+    }
+
+    public double getPersonaAimMultiplier() {
+        return personaAimMultiplier;
+    }
+
+    public double getPersonaReactionMultiplier() {
+        return personaReactionMultiplier;
+    }
+
+    public double getPersonaStrafeMultiplier() {
+        return personaStrafeMultiplier;
     }
 
     public BotAI getAi() {
@@ -502,6 +525,12 @@ public class FakeBot {
 
         if (idealPitch > 89.0f) idealPitch = 89.0f;
         if (idealPitch < -89.0f) idealPitch = -89.0f;
+
+        double humanization = 1.0;
+        if (getPlugin() != null && getPlugin().getRoundsConfig() != null) {
+            humanization = getPlugin().getRoundsConfig().getBotAimErrorMultiplier();
+        }
+        inaccuracyDeg = (float) Math.max(0.02, inaccuracyDeg * personaAimMultiplier * humanization);
 
         // Smooth humanized aim drift (replaces 20Hz vibrating jitter with natural hand drift)
         if (inaccuracyDeg > 0.05f) {

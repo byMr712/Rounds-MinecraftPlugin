@@ -32,6 +32,7 @@ public class CardGUIListener implements Listener {
 
     private final RoundsPlugin plugin;
     private final Map<UUID, List<Card>> openGUIs = new ConcurrentHashMap<>();
+    private final java.util.Set<UUID> pendingBotChoices = ConcurrentHashMap.newKeySet();
 
     private static final int SIZE = 27;
 
@@ -52,6 +53,7 @@ public class CardGUIListener implements Listener {
 
     public void cleanupPlayer(UUID uuid) {
         openGUIs.remove(uuid);
+        pendingBotChoices.remove(uuid);
     }
 
     public void open(Player player, List<Card> cards) {
@@ -67,6 +69,7 @@ public class CardGUIListener implements Listener {
         player.openInventory(inv);
 
         if (plugin.getBotManager() != null && plugin.getBotManager().isBot(player)) {
+            if (!pendingBotChoices.add(player.getUniqueId())) return;
             // Human-like card thinking delay: 1 to 10 seconds, average around 3-5s
             double delaySec = 1.0 + java.util.concurrent.ThreadLocalRandom.current().nextDouble() * 3.0
                     + java.util.concurrent.ThreadLocalRandom.current().nextDouble() * 4.0;
@@ -79,11 +82,17 @@ public class CardGUIListener implements Listener {
             long delayTicks = Math.min(maxTicks, Math.max(20L, (long) (delaySec * 20.0)));
 
             Bukkit.getScheduler().runTaskLater(plugin, () -> {
+                pendingBotChoices.remove(player.getUniqueId());
                 if (player.isOnline() && !player.isDead()) {
                     com.rounds.bot.FakeBot bot = plugin.getBotManager().getBot(player.getName());
                     int slot;
-                    if (bot != null && java.util.concurrent.ThreadLocalRandom.current().nextDouble() < bot.getSkillFactor()) {
-                        slot = findBestCardSlot(cards, bot);
+                    String reason = "random";
+                    if (bot != null && plugin.getBotCardEvaluator() != null) {
+                        com.rounds.bot.BotCardEvaluator.Choice choice =
+                                plugin.getBotCardEvaluator().choose(bot, cards);
+                        slot = Math.max(0, Math.min(cards.size() - 1, choice.slot()));
+                        reason = choice.reason();
+                        plugin.getTelemetry().onCardScore(bot, cards, choice.scores(), reason);
                     } else {
                         slot = java.util.concurrent.ThreadLocalRandom.current().nextInt(Math.max(1, cards.size()));
                     }
@@ -92,41 +101,6 @@ public class CardGUIListener implements Listener {
                 }
             }, delayTicks);
         }
-    }
-
-    private int findBestCardSlot(List<Card> cards) {
-        return findBestCardSlot(cards, null);
-    }
-
-    private int findBestCardSlot(List<Card> cards, com.rounds.bot.FakeBot bot) {
-        if (cards == null || cards.isEmpty()) return 0;
-        int bestSlot = 0;
-        double bestScore = -1.0;
-        com.rounds.api.bot.BotView botView = (bot != null) ? new com.rounds.api.impl.BotViewImpl(bot) : null;
-
-        for (int i = 0; i < cards.size(); i++) {
-            Card c = cards.get(i);
-            if (c == null) continue;
-            double baseScore = (c.getRarity() != null ? c.getRarity().ordinal() + 1 : 1.0);
-            double botWeight = 1.0;
-            if (c instanceof com.rounds.api.impl.CustomCardAdapter cca) {
-                try {
-                    botWeight = cca.getCustomCard().evaluateForBot(botView);
-                    if (Double.isNaN(botWeight) || Double.isInfinite(botWeight)) {
-                        botWeight = 1.0;
-                    }
-                    botWeight = Math.max(0.0, Math.min(2.0, botWeight));
-                } catch (Throwable t) {
-                    botWeight = 1.0;
-                }
-            }
-            double finalScore = baseScore * botWeight;
-            if (finalScore > bestScore) {
-                bestScore = finalScore;
-                bestSlot = i;
-            }
-        }
-        return bestSlot;
     }
 
     public void openShow(Player viewer, Player target) {

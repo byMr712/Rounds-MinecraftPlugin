@@ -63,6 +63,14 @@ public final class Bullet implements RoundsBullet {
         return bulletId;
     }
 
+    public int getStack() { return stack; }
+    public int getBounceCount() { return bounceCount; }
+    public int getTicksLived() { return ticksLived; }
+    public int getMaxBounce() { return maxBounce; }
+    public double getHoming() { return homing; }
+    public Location getSpawnLocation() { return spawnLoc != null ? spawnLoc.clone() : null; }
+    public Location getLastLocation() { return loc != null ? loc.clone() : null; }
+
     @Override
     public UUID getShooterId() {
         return ownerId;

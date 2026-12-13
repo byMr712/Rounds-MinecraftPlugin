@@ -91,6 +91,8 @@ public class BotAI extends BukkitRunnable {
     // Round start warmup reaction delay
     private int roundWarmupTicks = 0;
     private int reactionTicks = 0;
+    private CombatTactic activeTactic = CombatTactic.BALANCED;
+    private int lastTacticChangeTick = -100;
 
     // Corridor cul-de-sac & ping-pong wall escape
     private int consecutiveBounces = 0;
@@ -469,6 +471,48 @@ public class BotAI extends BukkitRunnable {
         return currentTarget;
     }
 
+    public CombatTactic getActiveTactic() {
+        return activeTactic;
+    }
+
+    public int getReactionTicks() {
+        return reactionTicks;
+    }
+
+    public int getShootCooldown() {
+        return shootCooldown;
+    }
+
+    public boolean isPursuing() {
+        return isPursuing;
+    }
+
+    public boolean isSeekingCover() {
+        return isSeekingCover;
+    }
+
+    public boolean isAmbushing() {
+        return isAmbushing;
+    }
+
+    public Location getCoverLocation() {
+        return coverLoc != null ? coverLoc.clone() : null;
+    }
+
+    public int getLodLevel() {
+        return lodLevel;
+    }
+
+    private void updateTactic(CombatTactic next, String reason) {
+        if (next == null || next == activeTactic) return;
+        CombatTactic previous = activeTactic;
+        activeTactic = next;
+        if (bot != null && bot.getPlugin() != null && tickCount - lastTacticChangeTick >= 10) {
+            lastTacticChangeTick = tickCount;
+            bot.getPlugin().getTelemetry().onTacticChange(bot, previous.name(), next.name(), reason);
+        }
+    }
+
     public boolean canSeeTarget() {
         LivingEntity target = currentTarget;
         Player p = bot.getBukkitPlayer();
@@ -649,7 +693,21 @@ public class BotAI extends BukkitRunnable {
 
     private int calculateReactionTicks(double multiplier) {
         int base = (int) Math.round((3 + (1.0 - bot.getSkillFactor()) * multiplier) * 0.90);
-        return Math.max(1, base + getPingReactionDelay());
+        double persona = bot.getPersonaReactionMultiplier();
+        int jitterMs = 55;
+        double longTailChance = 0.08;
+        int longTailMs = 220;
+        if (bot.getPlugin() != null && bot.getPlugin().getRoundsConfig() != null) {
+            jitterMs = bot.getPlugin().getRoundsConfig().getBotReactionJitterMs();
+            longTailChance = bot.getPlugin().getRoundsConfig().getBotReactionLongTailChance();
+            longTailMs = bot.getPlugin().getRoundsConfig().getBotReactionLongTailMs();
+        }
+        int jitterTicks = jitterMs > 0
+                ? ThreadLocalRandom.current().nextInt(-jitterMs / 50, jitterMs / 50 + 1) : 0;
+        int tailTicks = ThreadLocalRandom.current().nextDouble() < longTailChance
+                ? Math.max(1, longTailMs / 50) : 0;
+        int total = (int) Math.round((base + jitterTicks + tailTicks) * persona);
+        return Math.max(1, total + getPingReactionDelay());
     }
 
     public void onAttacked(Location origin, UUID attackerId) {
@@ -665,6 +723,9 @@ public class BotAI extends BukkitRunnable {
         if (now - lastAttackedTime < 250) return; // Debounce rapid hits
         lastAttackedTime = now;
         this.isAmbushing = false; // Break out of ambush immediately when attacked
+        if (bot.getPlugin() != null && origin.getWorld() != null && player.getWorld().equals(origin.getWorld())) {
+            bot.getPlugin().getTelemetry().onThreatDetected(bot, origin, "damage", player.getLocation().distance(origin));
+        }
 
         double smartChance = getSmartBehaviorChance();
 
@@ -1042,7 +1103,15 @@ public class BotAI extends BukkitRunnable {
         int minShootCooldown = profile.minShootCooldown;
         double speedMult = bot.getSpeedMultiplier();
         double strafeSpeed = profile.strafeSpeed * speedMult;
-        int jukeThreshold = profile.jukeThreshold;
+        int jukeThreshold = (int) Math.round(profile.jukeThreshold * bot.getPersonaStrafeMultiplier());
+        if (bot.getPlugin() != null && bot.getPlugin().getRoundsConfig() != null) {
+            double jitter = bot.getPlugin().getRoundsConfig().getBotStrafeJitter();
+            if (jitter > 0) {
+                jukeThreshold += (int) Math.round(jukeThreshold * jitter
+                        * (ThreadLocalRandom.current().nextDouble() * 2.0 - 1.0));
+                jukeThreshold = Math.max(8, jukeThreshold);
+            }
+        }
         double maxShootDist = profile.maxShootDist;
         boolean distanceShootAllowed = (dist3D <= 12.0) || (ThreadLocalRandom.current().nextDouble() < Math.max(0.35, factor));
         boolean canShootAtTarget = hasLos && hasClearLineOfFire(player, target) && bot.hasGun() && (dist3D <= maxShootDist) && distanceShootAllowed && !isTeammate(player, target);
@@ -1122,6 +1191,8 @@ public class BotAI extends BukkitRunnable {
         }
 
         // Tactical combat jumping (dodging bullet fire while strafing/moving, realistic cooldown)
+        updateTactic(tactic, "combat_state");
+
         if (bot.isOnGround() && tacticalJumpCooldown <= 0 && tactic != CombatTactic.SNIPE) {
             if (ThreadLocalRandom.current().nextDouble() < profile.tacticalJumpChance) {
                 Player bp = bot.getBukkitPlayer();

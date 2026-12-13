@@ -216,6 +216,15 @@ public class GameManager implements Listener {
         if (isGameActive()) return;
         gameActive = true;
         statsPromptSent = false;
+        List<Player> telemetryParticipants = new ArrayList<>(readyPlayers);
+        if (plugin.getBotManager() != null) {
+            for (com.rounds.bot.FakeBot bot : plugin.getBotManager().getBots()) {
+                Player bp = bot.getBukkitPlayer();
+                if (bp != null && !telemetryParticipants.contains(bp)) telemetryParticipants.add(bp);
+            }
+        }
+        plugin.getTelemetry().startGame(telemetryParticipants);
+        plugin.getTelemetry().phase("COUNTDOWN");
         if (plugin.getRoundMusicManager() != null) {
             plugin.getRoundMusicManager().resetPlaylist();
         }
@@ -331,6 +340,7 @@ public class GameManager implements Listener {
         );
 
         state = GameState.CARDS;
+        plugin.getTelemetry().phase("CARDS");
         cardDraftStartTime = System.currentTimeMillis();
         int limitSec = (plugin != null) ? plugin.getRoundsConfig().getCardChoiceTimeSeconds() : 30;
         if (limitSec < 10) limitSec = 30;
@@ -893,6 +903,7 @@ public class GameManager implements Listener {
                 Long last = afkLastActivity.get(uuid);
                 if (last != null && now - last >= 60_000L) {
                     afkWarningSeconds.put(uuid, 6);
+                    plugin.getTelemetry().onAfkWarning(p, 6);
                     p.sendTitle(Messages.get("afk.title"), Messages.get("afk.subtitle"), 5, 70, 10);
                 }
                 continue;
@@ -902,6 +913,7 @@ public class GameManager implements Listener {
             if (next <= 0) {
                 afkLastActivity.remove(uuid);
                 afkWarningSeconds.remove(uuid);
+                plugin.getTelemetry().onAfkKick(p);
                 p.playSound(p.getLocation(), Sound.BLOCK_ANVIL_LAND, SoundCategory.PLAYERS, 1.0f, 0.8f);
                 p.kickPlayer(Messages.get("afk.kick"));
             } else {
@@ -1212,6 +1224,7 @@ public class GameManager implements Listener {
     private void startRound() {
         currentRound++;
         state = GameState.PLAYING;
+        plugin.getTelemetry().startRound(currentRound);
         com.rounds.hud.HudEngineCustomRealisation.refresh();
         deadPlayers.clear();
         pendingCardJoiners.clear();
@@ -1587,6 +1600,16 @@ public class GameManager implements Listener {
             }
         } catch (Throwable ignored) {}
         plugin.getTeamManager().addWin(winner);
+        plugin.getTelemetry().endRound(winner != null ? winner.name() : "DRAW", null);
+        if (plugin.getBotManager() != null && plugin.getBotCardEvaluator() != null) {
+            for (com.rounds.bot.FakeBot bot : plugin.getBotManager().getBots()) {
+                var stats = com.rounds.stats.MatchStatsManager.getActiveStats(bot.getUniqueId());
+                boolean won = winner != null && winner == bot.getAssignedTeam();
+                plugin.getBotCardEvaluator().onRoundEnd(bot, won,
+                        stats != null ? stats.damageDealt : 0.0,
+                        stats != null ? stats.kills : 0);
+            }
+        }
         com.rounds.hud.HudEngineCustomRealisation.refresh();
         state = GameState.ROUND_END;
         losingTeams.clear();
@@ -1688,6 +1711,7 @@ public class GameManager implements Listener {
 
         scheduleDelayed(() -> {
             state = GameState.CARDS;
+            plugin.getTelemetry().phase("CARDS");
             cardDraftStartTime = System.currentTimeMillis();
             int limitSec = (plugin != null) ? plugin.getRoundsConfig().getCardChoiceTimeSeconds() : 30;
             if (limitSec < 10) limitSec = 30;
@@ -1738,6 +1762,7 @@ public class GameManager implements Listener {
     }
 
     private void drawRound() {
+        plugin.getTelemetry().endRound("DRAW", null);
         state = GameState.ROUND_END;
         losingTeams.clear();
         saveState();
@@ -1759,6 +1784,7 @@ public class GameManager implements Listener {
 
         scheduleDelayed(() -> {
             state = GameState.CARDS;
+            plugin.getTelemetry().phase("CARDS");
             cardDraftStartTime = System.currentTimeMillis();
             int limitSec = (plugin != null) ? plugin.getRoundsConfig().getCardChoiceTimeSeconds() : 30;
             if (limitSec < 10) limitSec = 30;
@@ -1809,6 +1835,8 @@ public class GameManager implements Listener {
     }
 
     private void endGame(GameTeam winner) {
+        plugin.getTelemetry().endGame(winner != null ? winner.name() : null, "match-end");
+        if (plugin.getBotCardEvaluator() != null) plugin.getBotCardEvaluator().onGameEnd();
         state = GameState.GAME_END;
         saveState();
         stopGameTick();
@@ -2471,6 +2499,8 @@ public class GameManager implements Listener {
             }
         }
 
+        plugin.getTelemetry().onDeath(dead, killer, event.getEntity().getLastDamageCause() != null
+                ? event.getEntity().getLastDamageCause().getCause().name() : "UNKNOWN");
         String loggedDeathMsg = (vanillaDeathMsg != null && !vanillaDeathMsg.isBlank())
                 ? vanillaDeathMsg
                 : ((killer != null)
@@ -2506,6 +2536,7 @@ public class GameManager implements Listener {
     public void onPlayerRespawn(PlayerRespawnEvent event) {
         if (state != GameState.PLAYING && state != GameState.ROUND_END && state != GameState.CARDS) return;
         Player player = event.getPlayer();
+        plugin.getTelemetry().onRespawn(player);
 
         if ((state == GameState.PLAYING || state == GameState.ROUND_END) && deadPlayers.contains(player.getUniqueId())) {
             Location specSpawn = (currentZoneCenter != null && currentZoneCenter.getWorld() != null)
@@ -2823,6 +2854,7 @@ public class GameManager implements Listener {
                         p.sendMessage(Messages.get("game.wrong-map-cancelled", reasonText));
                     } else {
                         p.teleport(target);
+                        plugin.getTelemetry().onWrongMapTeleport(p);
                         lastWrongMapCheckTime.remove(p.getUniqueId());
                         lastWrongMapResult.remove(p.getUniqueId());
                         p.sendMessage(Messages.get("game.wrong-map-teleported"));
@@ -2902,6 +2934,7 @@ public class GameManager implements Listener {
     }
 
     public void stopGame() {
+        plugin.getTelemetry().endGame(null, "stopped");
         if (com.rounds.debug.DebugSession.active) {
             com.rounds.debug.DebugLog.flushFinal("GAME-STOP: game stopped by command");
             com.rounds.debug.DebugSession.clear();
@@ -2991,6 +3024,7 @@ public class GameManager implements Listener {
     public double getCurrentRound() { return currentRound; }
     public boolean isGameStarted() { return state != GameState.WAITING; }
     public Location getCurrentZoneCenter() { return currentZoneCenter != null ? currentZoneCenter.clone() : null; }
+    public com.rounds.blocks.BlockStorage.ZoneBounds getCurrentZoneBounds() { return currentZoneBounds; }
     public void addDeadPlayer(UUID uuid) { deadPlayers.add(uuid); }
     public void removeDeadPlayer(UUID uuid) { deadPlayers.remove(uuid); }
     public Set<GameTeam> getLosingTeams() { return Collections.unmodifiableSet(losingTeams); }

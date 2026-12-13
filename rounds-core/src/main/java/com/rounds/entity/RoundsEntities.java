@@ -339,7 +339,11 @@ public class RoundsEntities implements Listener {
     }
 
     private static void bulletPreStep(Bullet b) {
-        if (++b.ticksLived > BULLET_LIFETIME_TICKS) { b.alive = false; return; }
+        if (++b.ticksLived > BULLET_LIFETIME_TICKS) {
+            b.alive = false;
+            if (plugin != null && plugin.getTelemetry() != null) plugin.getTelemetry().onBulletEnd(b, "lifetime");
+            return;
+        }
         World world = b.loc.getWorld();
         if (world == null) { b.alive = false; return; }
 
@@ -451,6 +455,10 @@ public class RoundsEntities implements Listener {
                     applyHitRedEffects(nearest, (shooter != null ? shooter.getEyeLocation() : b.loc), nearest.getEyeLocation());
                     applyPostHitEffects(b.ownerId, shooterData, nearest, finalDamage, b.stack);
                     applyDirectHitEffects(b, shooterData, nearest, finalDamage);
+                    if (plugin != null && plugin.getTelemetry() != null) {
+                        plugin.getTelemetry().onBulletHit(b, nearest, finalDamage, false,
+                                nearest.isDead() || nearest.getHealth() <= 0.0);
+                    }
                     impactParticles(world, b.loc.getX(), b.loc.getY(), b.loc.getZ(), b.scale);
                     b.alive = false;
                     return;
@@ -583,6 +591,9 @@ public class RoundsEntities implements Listener {
                 } else {
                     if (blockEvent.isParry()) {
                         GunItem.resetBlockCooldown(shieldPlayer.getUniqueId());
+                        if (plugin != null && plugin.getTelemetry() != null) {
+                            plugin.getTelemetry().onBlockParry(shieldPlayer, blockEvent.getDamage());
+                        }
                         shieldPlayer.getWorld().playSound(shieldPlayer.getLocation(), Sound.BLOCK_ANVIL_USE, SoundCategory.RECORDS, 0.7f, 2.0f);
                         if (originalShooter != null && originalShooter.isOnline()) {
                             double parryDmg = blockEvent.getDamage() * 0.5;
@@ -688,6 +699,10 @@ public class RoundsEntities implements Listener {
             applyHitRedEffects(hitEnt, (shooter != null ? shooter.getEyeLocation() : b.spawnLoc), new Location(world, hitPX, hitPY, hitPZ));
             applyPostHitEffects(b.ownerId, shooterData, hitEnt, finalDmg, b.stack);
             applyDirectHitEffects(b, shooterData, hitEnt, finalDmg);
+            if (plugin != null && plugin.getTelemetry() != null) {
+                plugin.getTelemetry().onBulletHit(b, hitEnt, finalDmg, false,
+                        hitEnt.isDead() || hitEnt.getHealth() <= 0.0);
+            }
             impactParticles(world, hitPX, hitPY, hitPZ, scale);
             b.alive = false;
             return;
@@ -791,6 +806,7 @@ public class RoundsEntities implements Listener {
 
             impactParticles(world, hx, hy, hz, scale);
             b.alive = false;
+            if (plugin != null && plugin.getTelemetry() != null) plugin.getTelemetry().onBulletEnd(b, "wall");
             return;
         }
 
@@ -1214,6 +1230,9 @@ public class RoundsEntities implements Listener {
     public static void addBullet(Bullet bullet) {
         if (bullet != null) {
             activeBullets.add(bullet);
+            if (plugin != null && plugin.getTelemetry() != null) {
+                plugin.getTelemetry().onBulletSpawn(bullet);
+            }
         }
     }
 

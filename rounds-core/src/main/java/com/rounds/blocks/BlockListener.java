@@ -558,6 +558,7 @@ public class BlockListener implements Listener {
             player.getWorld().playSound(player.getLocation(), Sound.ITEM_SHIELD_BLOCK, SoundCategory.RECORDS, 0.7f, 1.2f);
         }
 
+        plugin.getTelemetry().onJumpPad(player, parried);
         double launchHeight = plugin.getRoundsConfig().getJumpBlockLaunchHeight();
         float velocityY = (float) (launchHeight * 0.2);
 

@@ -106,6 +106,7 @@ public class CardManager {
         cards = finalCards;
         pendingCards.put(player.getUniqueId(), cards);
         pendingPicks.add(player.getUniqueId());
+        plugin.getTelemetry().onCardOffer(player, cards, false);
         if (plugin.getBotManager() != null && plugin.getBotManager().isBot(player)) {
             // Bots keep the silent auto-select flow (no world-space UI)
             plugin.getCardGUI().open(player, cards);
@@ -126,6 +127,10 @@ public class CardManager {
     }
 
     public void selectCard(Player player, int slotIndex) {
+        selectCard(player, slotIndex, false);
+    }
+
+    public void selectCard(Player player, int slotIndex, boolean auto) {
         cancelChoiceTimer(player.getUniqueId());
         List<Card> cards = pendingCards.remove(player.getUniqueId());
         if (cards == null || slotIndex < 0 || slotIndex >= cards.size()) return;
@@ -178,6 +183,15 @@ public class CardManager {
         }
 
         pendingPicks.remove(player.getUniqueId());
+        boolean isBot = plugin.getBotManager() != null && plugin.getBotManager().isBot(player);
+        if (isBot) {
+            com.rounds.bot.FakeBot bot = plugin.getBotManager().getBot(player.getUniqueId());
+            if (bot != null && plugin.getBotCardEvaluator() != null) {
+                plugin.getBotCardEvaluator().recordPick(bot, card);
+            }
+        }
+        plugin.getTelemetry().onCardPick(player, card, slotIndex, auto, null,
+                isBot ? "bot_model" : "player_choice");
         plugin.getCardDisplay().close(player);
         plugin.getGameManager().removePendingCardJoiner(player.getUniqueId());
 
@@ -510,7 +524,7 @@ public class CardManager {
                         int randomIndex = java.util.concurrent.ThreadLocalRandom.current().nextInt(pending.size());
                         p.closeInventory();
                         p.sendMessage(ChatColor.YELLOW + Messages.get("card.timeout-kick", totalSec));
-                        selectCard(p, randomIndex);
+                        selectCard(p, randomIndex, true);
                     } else {
                         removePendingPick(uuid);
                     }

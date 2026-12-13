@@ -62,6 +62,13 @@ public final class RoundsConfig {
     private double botProximityHearingDistance;
     private double botJumpPadParryChance;
     private int botJumpPadParryMinLevel;
+    private int botReactionJitterMs;
+    private double botReactionLongTailChance;
+    private int botReactionLongTailMs;
+    private double botAimErrorMultiplier;
+    private double botStrafeJitter;
+    private double botIdleLookChance;
+    private double botCardExploration;
 
     private boolean musicEnabled;
     private double musicVolume;
@@ -155,6 +162,13 @@ public final class RoundsConfig {
         botProximityHearingDistance = c.getDouble("bots.vision.proximity-hearing", 2.5);
         botJumpPadParryChance = c.getDouble("bots.jump-pad-parry.chance", 0.50);
         botJumpPadParryMinLevel = c.getInt("bots.jump-pad-parry.min-level", 5);
+        botReactionJitterMs = c.getInt("bots.humanization.reaction-jitter-ms", 55);
+        botReactionLongTailChance = c.getDouble("bots.humanization.reaction-long-tail-chance", 0.08);
+        botReactionLongTailMs = c.getInt("bots.humanization.reaction-long-tail-ms", 220);
+        botAimErrorMultiplier = c.getDouble("bots.humanization.aim-error-multiplier", 1.15);
+        botStrafeJitter = c.getDouble("bots.humanization.strafe-jitter", 0.15);
+        botIdleLookChance = c.getDouble("bots.humanization.idle-look-chance", 0.02);
+        botCardExploration = c.getDouble("bots.humanization.card-exploration", 0.12);
 
         musicEnabled = c.getBoolean("music.enabled", true);
         musicVolume = c.getDouble("music.volume", 0.4);
@@ -226,6 +240,13 @@ public final class RoundsConfig {
     public double getBotProximityHearingDistance() { return botProximityHearingDistance; }
     public double getBotJumpPadParryChance() { return botJumpPadParryChance; }
     public int getBotJumpPadParryMinLevel() { return botJumpPadParryMinLevel; }
+    public int getBotReactionJitterMs() { return botReactionJitterMs; }
+    public double getBotReactionLongTailChance() { return botReactionLongTailChance; }
+    public int getBotReactionLongTailMs() { return botReactionLongTailMs; }
+    public double getBotAimErrorMultiplier() { return botAimErrorMultiplier; }
+    public double getBotStrafeJitter() { return botStrafeJitter; }
+    public double getBotIdleLookChance() { return botIdleLookChance; }
+    public double getBotCardExploration() { return botCardExploration; }
 
     public boolean isFreeplay() { return freeplay; }
 

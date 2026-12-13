@@ -881,6 +881,23 @@ playerlist-objective:
 - Placeholders `%rounds_blue_wins%`, `%rounds_stat_hp%`, etc., are automatically resolved by RoundsPlugin via [**PlaceholderAPI**](https://modrinth.com/mod/placeholderapi).
 
 
+## Gameplay Recording for Bot Training (Developer Only)
+
+Version 2.3 adds an opt-in gameplay telemetry pipeline for offline bot analysis. It is disabled by default and intended for the plugin author.
+
+- Master switch: `record_players_gameplay_for_training_bots: false` in `config.yml`.
+- Real players are the primary dataset. Bots are recorded as a comparison baseline.
+- No chat, IP addresses, passwords or network credentials are recorded. UUIDs are hashed by default.
+- Format: JSON Lines, compressed to `.jsonl.gz` when a round or game closes.
+- Layout: `record_players_gameplay_for_training_bots/game_<date>/round_N/players/`, `bots.jsonl.gz`, `cards.jsonl.gz`, `events.jsonl.gz`, plus `meta.json` and `summary.json`.
+- Rates: humans at 10 Hz, bots at 5 Hz (10 Hz in combat). The recorder never writes every bot on every tick.
+- Writes are asynchronous with a bounded queue. Overflow drops lines and increments a counter instead of stalling a server tick.
+- Status: `/rdebug training`. Reload settings with `/rdebug reload`.
+- Analysis scripts live in `tools/analysis/`: schema validation, metrics, human versus bot comparison, card reports, CSV export and an optional card-model trainer.
+- Bots use a new card evaluator that considers playstyle, deck synergy, match context and a bounded weight update stored in `bot_card_weights.yml`.
+
+Enable recording only on a test server and only with the participants' consent.
+
 ## Localization
 
 Language files are located in `plugins/Rounds/lang/`:
@@ -944,7 +961,7 @@ Comprehensive guide for creating cards via YAML with `cards.schema.json` and con
 Ready plugins - one per server version - are placed in `rounds-nms/*/build/libs/`:
 
 ```
-RoundsPlugin-<server-version>-v2.2-byMr712.jar
+RoundsPlugin-<server-version>-v2.3-byMr712.jar
 ```
 
 - Range: every stable release **1.20.4 - 26.3**.

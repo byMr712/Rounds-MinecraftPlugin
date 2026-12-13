@@ -277,6 +277,9 @@ public class LegendaryEffects implements Listener {
             double reviveHp = Math.max(data.getMaxHealth() * 0.20, 2.0);
             player.setHealth(reviveHp);
             triggerBulletTime(player, data);
+            if (instance != null && instance.plugin != null) {
+                instance.plugin.getTelemetry().onSaveTrigger(player, "bullet_time", reviveHp);
+            }
             return reviveHp;
         }
 
@@ -296,6 +299,9 @@ public class LegendaryEffects implements Listener {
                     if (player.isOnline()) player.setInvulnerable(false);
                 }, 40L);
             }
+            if (instance != null && instance.plugin != null) {
+                instance.plugin.getTelemetry().onSaveTrigger(player, "second_wind", 1.0);
+            }
             com.rounds.debug.DebugLog.log("CARD", "SECOND-WIND trigger owner=" + player.getName()
                     + " round=" + currentRoundNumber());
             return 1.0;
@@ -313,6 +319,9 @@ public class LegendaryEffects implements Listener {
             player.getWorld().playSound(player.getLocation(), Sound.ENTITY_BLAZE_SHOOT, SoundCategory.RECORDS, 0.7f, 1.0f);
             player.getWorld().spawnParticle(Particle.FLAME, player.getLocation().add(0, 1, 0), 25, 0.5, 0.5, 0.5, 0.05);
             player.sendMessage(org.bukkit.ChatColor.RED + Messages.get("game.phoenix-revived"));
+            if (instance != null && instance.plugin != null) {
+                instance.plugin.getTelemetry().onSaveTrigger(player, "phoenix", player.getHealth());
+            }
             return player.getHealth();
         }
 
@@ -404,6 +413,7 @@ public class LegendaryEffects implements Listener {
             player.setHealth(Math.max(data.getMaxHealth() * 0.20, 2.0));
             clearDecay(player.getUniqueId());
             triggerBulletTime(player, data);
+            plugin.getTelemetry().onSaveTrigger(player, "bullet_time", player.getHealth());
             return;
         }
 
@@ -431,6 +441,7 @@ public class LegendaryEffects implements Listener {
                     player.setInvulnerable(false);
                 }
             }, 40L);
+            plugin.getTelemetry().onSaveTrigger(player, "second_wind", 1.0);
             return;
         }
 
@@ -453,6 +464,7 @@ public class LegendaryEffects implements Listener {
             player.getWorld().playSound(player.getLocation(), Sound.ENTITY_BLAZE_SHOOT, SoundCategory.RECORDS, 0.7f, 1.0f);
             player.getWorld().spawnParticle(Particle.FLAME, player.getLocation().add(0, 1, 0), 25, 0.5, 0.5, 0.5, 0.05);
             player.sendMessage(ChatColor.RED + Messages.get("game.phoenix-revived"));
+            plugin.getTelemetry().onSaveTrigger(player, "phoenix", player.getHealth());
             return;
         }
 

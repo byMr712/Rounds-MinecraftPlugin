@@ -173,6 +173,11 @@ public class MatchStatsManager {
         clearAllLastDamagers();
     }
 
+    public static PlayerMatchStats getActiveStats(UUID uuid) {
+        if (uuid == null) return null;
+        return activeStats.get(uuid);
+    }
+
     public static PlayerMatchStats getLastMatchStats(UUID uuid) {
         if (uuid == null) return null;
         return lastMatchStats.get(uuid);

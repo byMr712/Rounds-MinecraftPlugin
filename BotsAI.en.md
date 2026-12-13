@@ -3,6 +3,14 @@
 The Rounds plugin features a fully autonomous server-side Fake Player system built on native Minecraft NMS (`net.minecraft.server.level.ServerPlayer`). The bots operate purely on server ticks without external bridge plugins (zero external bridge) or client-side bot processes.
 
 
+## 0. New in Version 2.3
+
+- **Human-like variance:** every bot has persistent personal multipliers for aim, reaction and strafe timing; reaction now includes jitter and a long-tail delay.
+- **`BotCardEvaluator`:** considers playstyle, rarity, effects, deck synergy, HP and match context. Random exploration prevents every bot from picking the same card.
+- **Contextual bandit:** after a round, the picked card family weight is softly updated from the outcome, damage and kills. Weights live in `bot_card_weights.yml`, are clamped and persist across restarts.
+- **Telemetry:** opt-in JSON Lines recording for offline analysis. Real players are the target dataset; bots are the comparison baseline.
+- **Analysis tools:** `tools/analysis/` contains validation, metrics, human versus bot comparison, card reports, tuning recommendations and CSV export.
+
 ## 1. NMS Architecture and Entity Lifecycle
 
 ### 1.1. Initialization and Network Layer
@@ -340,4 +348,4 @@ All direct access to `net.minecraft.*` and `org.bukkit.craftbukkit.*` has been m
 - `NmsPlayerHandle` is the facade over `ServerPlayer`: movement (`move`), rotations (`setRot`, `setYHeadRot`, `setYBodyRot`), collisions (`isHorizontalCollision`, `isVerticalCollision*`), delta impulses (`getDeltaX/Y/Z`, `clearDeltaMovement`) - the per-tick bot loop uses only this facade.
 - Respawn safety: after death and respawn the facade is re-resolved from the `PlayerList` (`getHandle`); no cached NMS references are held.
 - Version modules (inside `rounds-nms/` directory): `rounds-nms1204` (paperweight-userdev: compiled in Mojang mappings + automatic reobf to the v1_20_R3 runtime mappings), plus `1205`, `1206`, `121`, `1211`, `1213`, `1214`, `1215`, `1216`, `1217`, `1218`, `1219`, `12110`, `12111`, `2611`, `2612`, `262`, `263` (compiled against their own Mojang-mapped runtime). Version differences are localized inside the modules: packet listener type (`PacketSendListener` up to and including 1.21.5 vs `ChannelFutureListener` since 1.21.6), disconnect signatures (`DisconnectionReason`/`DisconnectionDetails` in 26.x), and the `setListener`/protocol-attribute mechanism of `Connection`. Version 1.21.2 is unavailable upstream (PaperMC no longer hosts its artifacts), so its module is absent.
-- Each module builds its final artifact `RoundsPlugin-<version>-v2.2-byMr712.jar` (Paper and Purpur of one version share a single jar); the entire bot AI (`BotAI`, strategies, `CombatProfile`, NavMesh) belongs to the shared `rounds-core` core and is compiled once.
+- Each module builds its final artifact `RoundsPlugin-<version>-v2.3-byMr712.jar` (Paper and Purpur of one version share a single jar); the entire bot AI (`BotAI`, strategies, `CombatProfile`, NavMesh) belongs to the shared `rounds-core` core and is compiled once.

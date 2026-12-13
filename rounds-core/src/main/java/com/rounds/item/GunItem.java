@@ -262,6 +262,9 @@ public class GunItem implements Listener {
         if (data == null) {
             return;
         }
+        double ammoBefore = data.ammo;
+        double hpBeforeShot = player.getHealth();
+        plugin.getTelemetry().onActionIntent(player, "shoot", "weapon");
 
         boolean isReload = isReloading(uuid) || reloadingPlayers.contains(uuid);
         boolean canShootDuringReload = (data.bloodCartridge > 0 || data.overheat > 0);
@@ -428,6 +431,12 @@ public class GunItem implements Listener {
         if (data.shieldsUp > 0 && data.ammo <= 0) {
             doBlock(player);
         }
+
+        org.bukkit.entity.LivingEntity shotTarget = plugin.getTelemetry().nearestVisibleTarget(player);
+        plugin.getTelemetry().onShot(player, shotTarget, ammoBefore, data.ammo, isReload,
+                Math.max(0.0, hpBeforeShot - player.getHealth()), configuredBulletCount,
+                String.valueOf(shootEvent.getSpread()));
+        plugin.getTelemetry().onActionResult(player, "shoot", "success", "bullets=" + configuredBulletCount);
     }
 
     public void doBlock(Player player) {
@@ -455,6 +464,7 @@ public class GunItem implements Listener {
         }
 
         PlayerData data = plugin.getPlayerDataManager().getData(uuid);
+        plugin.getTelemetry().onActionIntent(player, "block", "shield");
         long actualCooldown = getActualShieldCooldownMs(plugin, data);
 
         Long lastUse = shieldCooldowns.get(uuid);
@@ -515,10 +525,13 @@ public class GunItem implements Listener {
         if (data.shieldsUp > 0) {
             shieldDuration += (long) (data.shieldsUp * 20);
         }
+        plugin.getTelemetry().onBlockStart(player, getShieldCharges(uuid), getActualShieldCooldownMs(data));
+        plugin.getTelemetry().onActionResult(player, "block", "success", "shield");
         Bukkit.getScheduler().scheduleSyncDelayedTask(plugin, () -> {
             if (activeShieldTokens.getOrDefault(uuid, 0) == token) {
                 activeShields.remove(uuid);
                 if (data != null) data.shieldActive = false;
+                plugin.getTelemetry().onBlockEnd(player, "expired");
             }
         }, shieldDuration);
 
@@ -883,6 +896,8 @@ public class GunItem implements Listener {
 
         ReloadTask task = new ReloadTask(player, data, (int) reloadDurationTicks);
         reloadTasks.put(uuid, task);
+        plugin.getTelemetry().onActionIntent(player, "reload", "weapon");
+        plugin.getTelemetry().onReloadStart(player, (int) reloadDurationTicks);
         task.start();
     }
 
@@ -1163,6 +1178,7 @@ public class GunItem implements Listener {
         private int currentTick = 0;
         private int taskId = -1;
         private boolean running = false;
+        private boolean completed = false;
 
         ReloadTask(Player player, PlayerData data, int totalTicks) {
             this.uuid = player.getUniqueId();
@@ -1199,6 +1215,9 @@ public class GunItem implements Listener {
                     GunCooldowns.clear(uuid);
                     player.sendActionBar(ChatColor.GREEN + Messages.get("gun.reloaded", (int) data.ammo));
                     player.playSound(player.getLocation(), Sound.ITEM_CROSSBOW_LOADING_END, SoundCategory.RECORDS, 0.7f, 1.2f);
+                    plugin.getTelemetry().onReloadEnd(player);
+                    plugin.getTelemetry().onActionResult(player, "reload", "success", "ammo=" + (int) data.ammo);
+                    completed = true;
                     cancel();
                     return;
                 }
@@ -1208,6 +1227,10 @@ public class GunItem implements Listener {
         }
 
         void cancel() {
+            if (running && !completed) {
+                Player player = Bukkit.getPlayer(uuid);
+                if (player != null) plugin.getTelemetry().onReloadCancel(player, "cancelled");
+            }
             running = false;
             reloadingPlayers.remove(uuid);
             reloadTasks.remove(uuid);

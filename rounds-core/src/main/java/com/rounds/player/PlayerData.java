@@ -377,6 +377,10 @@ public class PlayerData {
             com.rounds.cards.CardTriggerAction act = triggerActions.get(i);
             if (act.trigger() == trigger) {
                 applyTriggerAction(act, player, target, contextValue);
+                if (player != null && com.rounds.RoundsPlugin.getInstance() != null) {
+                    com.rounds.RoundsPlugin.getInstance().getTelemetry()
+                            .onAbilityUse(player, act.action().name(), trigger.name(), act.value());
+                }
             }
         }
     }

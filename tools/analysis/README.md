@@ -26,6 +26,12 @@ plugin, so there are no bot rows to compare. `export_dataset.py` still accepts
 `--include-bots` for compatibility with old recordings, but current telemetry
 contains humans only.
 
+`balanced` recordings store one compact `frame` per sample. `iter_events`
+expands it into `state`, `move_intent`, `look_delta`, `observation` and
+`aim_sample`, so every analysis script works with both old and new files. The
+`full` profile keeps the older separate-event layout; `light` lowers the
+trajectory rate but keeps all combat and card events.
+
 ## Examples
 
 ```bash

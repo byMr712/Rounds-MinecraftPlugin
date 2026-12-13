@@ -21,6 +21,15 @@ training-recording:
   record-humans: true
   sample-rate-human-hz: 10
   observation-rate-human-hz: 10
+  # full = maximum fidelity, balanced = cached geometry + compact frames,
+  # light = lower trajectory rate for weak servers (criteria stay complete).
+  performance-profile: balanced
+  # Soft per-tick telemetry budget in milliseconds. 0 disables the guard.
+  telemetry-budget-ms: 1.5
+  # Reuse terrain/NavMesh/crosshair results while nothing changes.
+  context-cache-ms: 250
+  # Store state + move + look + observation + aim as one frame line.
+  compact-frames: true
   # Bots are never recorded, even when they participate in the match.
   record-bots: false
   record-observations: true

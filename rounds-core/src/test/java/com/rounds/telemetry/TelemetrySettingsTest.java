@@ -15,6 +15,9 @@ class TelemetrySettingsTest {
         assertFalse(settings.recordP2Events);
         assertTrue(settings.recordHumans);
         assertFalse(settings.recordBots);
+        org.junit.jupiter.api.Assertions.assertEquals("balanced", settings.performanceProfile);
+        assertTrue(settings.compactFrames);
+        org.junit.jupiter.api.Assertions.assertTrue(settings.contextCacheMs > 0);
     }
 
     @Test
@@ -31,5 +34,12 @@ class TelemetrySettingsTest {
         assertFalse(settings.recordP2Events);
         org.junit.jupiter.api.Assertions.assertEquals(5, settings.sampleRateHumanHz);
         org.junit.jupiter.api.Assertions.assertFalse(settings.gzipOnClose);
+
+        YamlConfiguration light = new YamlConfiguration();
+        light.set("training-recording.performance-profile", "light");
+        TelemetrySettings lightSettings = TelemetrySettings.load(light);
+        org.junit.jupiter.api.Assertions.assertEquals("light", lightSettings.performanceProfile);
+        org.junit.jupiter.api.Assertions.assertEquals(5, lightSettings.sampleRateHumanHz);
+        org.junit.jupiter.api.Assertions.assertEquals(10, lightSettings.humanCombatHz);
     }
 }

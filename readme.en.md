@@ -903,6 +903,9 @@ Version 2.3 adds an opt-in gameplay telemetry pipeline for offline bot analysis.
 - Format: JSON Lines, compressed to `.jsonl.gz` when a round or game closes.
 - Layout: `record_players_gameplay_for_training_bots/game_<date>/round_N/players/`, `cards.jsonl.gz`, `events.jsonl.gz`, plus `meta.json` and `summary.json`.
 - Rates: 10 Hz normally and 20 Hz in combat when `behavior-cloning` is enabled. Bots are not sampled at all.
+- `performance-profile: balanced` is the default: compact frames and cached geometry. `full` keeps maximum detail; `light` lowers trajectory rate on weak servers while keeping all combat and card events.
+- In `balanced`/`light`, state, movement, look, observation and aim are written as one `frame` line. Analysis tools expand it into the legacy logical events transparently, so old and new recordings stay compatible.
+- `telemetry-budget-ms` is a soft per-tick budget: when exceeded, expensive geometry is skipped, but shots, damage, cards, deaths and other evaluation criteria are never dropped.
 - For behavior cloning it records the crosshair target, local blocks around the player, the shot `cohort_id` and `bullet_spawn` for human bullets.
 - With `behavior-cloning` enabled, a read-only Netty tap captures inbound movement/look packets. It writes `input_raw` with exact angles, packet arrival time and deltas. This is the maximum precision a server can observe: the vanilla client sends movement about 20 times per second, but packets arrive between ticks and preserve their real timing.
 - For humans it also writes an 8-direction terrain probe (`terrain`) and a NavMesh slice (`navmesh`): walls, drops, cover, nearest node and position inside the zone.

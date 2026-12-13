@@ -16,6 +16,14 @@ from pathlib import Path
 from typing import Iterable, Iterator
 
 BOT_NAME = re.compile(r"^rbot\d+$")
+FRAME_PARTS = (
+    ("state", "state"),
+    ("move", "move_intent"),
+    ("look", "look_delta"),
+    ("observation", "observation"),
+    ("aim", "aim_sample"),
+)
+FRAME_COMMON = ("schema", "game", "round", "tick", "ts_ms", "actor", "actor_name", "bot", "team")
 
 
 def open_jsonl(path: Path):
@@ -47,6 +55,26 @@ def iter_jsonl(path: Path) -> Iterator[dict]:
         print(f"warning: {path}: incomplete gzip tail (recording still open)", file=sys.stderr)
 
 
+def expand_frame(event: dict) -> Iterator[dict]:
+    """Expose a compact ``frame`` as the legacy logical events.
+
+    Compact recordings store state, movement, look, observation and aim in one
+    line. Analysis tools still want the old event types, so expand them here.
+    Old recordings with separate events are unaffected.
+    """
+    common = {key: event.get(key) for key in FRAME_COMMON}
+    common["_frame"] = True
+    common["_file"] = event.get("_file")
+    for source, target in FRAME_PARTS:
+        payload = event.get(source)
+        if not isinstance(payload, dict):
+            continue
+        child = dict(common)
+        child.update(payload)
+        child["type"] = target
+        yield child
+
+
 def iter_events(root: Path, dedupe: bool = True) -> Iterator[dict]:
     """Yield events from every stream, de-duplicating actor/events copies.
 
@@ -56,20 +84,22 @@ def iter_events(root: Path, dedupe: bool = True) -> Iterator[dict]:
     root = Path(root)
     seen: set[tuple] = set()
     for path in sorted(root.rglob("*.jsonl")) + sorted(root.rglob("*.jsonl.gz")):
-        for event in iter_jsonl(path):
-            if dedupe:
-                key = (
-                    event.get("game"), event.get("round"), event.get("tick"),
-                    event.get("ts_ms"), event.get("type"), event.get("actor"),
-                    # Packet-level events can share a millisecond and a server
-                    # tick; preserve them by sequence/nanotime.
-                    event.get("nano_time"), event.get("seq"),
-                )
-                if key in seen:
-                    continue
-                seen.add(key)
-            event.setdefault("_file", str(path.relative_to(root)))
-            yield event
+        for raw_event in iter_jsonl(path):
+            raw_event.setdefault("_file", str(path.relative_to(root)))
+            events = expand_frame(raw_event) if raw_event.get("type") == "frame" else (raw_event,)
+            for event in events:
+                if dedupe:
+                    key = (
+                        event.get("game"), event.get("round"), event.get("tick"),
+                        event.get("ts_ms"), event.get("type"), event.get("actor"),
+                        # Packet-level events can share a millisecond and a server
+                        # tick; preserve them by sequence/nanotime.
+                        event.get("nano_time"), event.get("seq"),
+                    )
+                    if key in seen:
+                        continue
+                    seen.add(key)
+                yield event
 
 
 def percentile(values: Iterable[float], p: float) -> float | None:

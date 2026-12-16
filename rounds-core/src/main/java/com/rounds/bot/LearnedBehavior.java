@@ -144,7 +144,7 @@ public final class LearnedBehavior {
         FileConfiguration config = plugin.getConfig();
         enabled = config.getBoolean("bots.learned-behavior.enabled", true);
         requireHumanData = config.getBoolean("bots.learned-behavior.require-human-data", true);
-        applyShootProbability = config.getBoolean("bots.learned-behavior.apply-shoot-probability", false);
+        applyShootProbability = config.getBoolean("bots.learned-behavior.apply-shoot-probability", true);
         sampleAim = config.getBoolean("bots.learned-behavior.sample-aim", true);
         aimNoiseScale = clamp(config.getDouble("bots.learned-behavior.aim-noise-scale", 0.25), 0.0, 3.0);
         movementBlend = clamp(config.getDouble("bots.learned-behavior.movement-blend", 0.25), 0.0, 1.0);
@@ -259,6 +259,15 @@ public final class LearnedBehavior {
         return applyShootProbability;
     }
 
+    public boolean isShootProbabilityActive() {
+        if (!isActive() || !applyShootProbability) return false;
+        if (global != null && global.shootWeights != null && global.shootWeights.length > 0) return true;
+        for (Model model : styles.values()) {
+            if (model != null && model.shootWeights != null && model.shootWeights.length > 0) return true;
+        }
+        return false;
+    }
+
     public String status() {
         StringBuilder sb = new StringBuilder();
         sb.append("model=").append(loaded ? "loaded" : "not-loaded")
@@ -278,7 +287,8 @@ public final class LearnedBehavior {
                 .append(" goals=").append(goals == null || !enableGoals ? "none"
                         : (!goals.active ? "gated"
                         : (goals.holdActive && goals.retreatActive ? "hold+retreat"
-                        : (goals.holdActive ? "hold" : (goals.retreatActive ? "retreat" : "gated")))));
+                        : (goals.holdActive ? "hold" : (goals.retreatActive ? "retreat" : "gated")))))
+                .append(" shoot=").append(isShootProbabilityActive() ? "learned" : "off");
         if (!loaded && lastError != null) sb.append(" error=").append(lastError);
         return sb.toString();
     }

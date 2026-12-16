@@ -209,9 +209,9 @@ bots:
     max-turn-deg: 30.0
     # Never activate a model that contains only bot baseline data.
     require-human-data: true
-    # Optional learned trigger discipline. Off by default because it can
-    # suppress shots while the model is still being evaluated.
-    apply-shoot-probability: false
+    # Learned trigger discipline: bots wait for ammo/reload/weapon cooldown
+    # and additionally sample the learned human shoot probability.
+    apply-shoot-probability: true
 
 # ==============================================================================
 # ARENA INTERACTIVE BLOCKS

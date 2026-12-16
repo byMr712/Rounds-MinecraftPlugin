@@ -911,8 +911,8 @@ public class BotAI extends BukkitRunnable {
                 patrolHeading = flightYaw; // Preserve forward flight heading so bot moves away from edge upon landing
             }
 
-            if (currentTarget != null && !isTeammate(player, currentTarget) && canSee(player, currentTarget) && hasClearLineOfFire(player, currentTarget) && bot.hasGun() && shootCooldown <= 0 && reactionTicks <= 0) {
-                bot.shoot();
+            if (currentTarget != null && !isTeammate(player, currentTarget) && canSee(player, currentTarget) && hasClearLineOfFire(player, currentTarget) && bot.hasGun() && shootCooldown <= 0 && reactionTicks <= 0
+                    && tryBotShoot(player, currentTarget)) {
                 shootCooldown = 6;
             }
 
@@ -979,8 +979,7 @@ public class BotAI extends BukkitRunnable {
                     // AMBUSH TRIGGERED: aim with natural high-alert reaction rather than 50 deg instant snap
                     CombatProfile profile = getProfile();
                     bot.aimAtEntity(currentTarget, currentTarget.getEyeLocation(), profile.turnSpeed * 1.3f, profile.aimInaccuracy * 0.5f);
-                    if (bot.hasGun() && reactionTicks <= 0) {
-                        bot.shoot();
+                    if (bot.hasGun() && reactionTicks <= 0 && tryBotShoot(player, currentTarget)) {
                         shootCooldown = profile.minShootCooldown;
                         isAmbushing = false;
                         coverSearchCooldown = 120;
@@ -1274,8 +1273,9 @@ public class BotAI extends BukkitRunnable {
                     }
                     bot.aimAtEntity(target, p2Loc, turnSpeed, aimInaccuracy);
                     if (shootCooldown <= 0 && canShootAtTarget && reactionTicks <= 0) {
-                        bot.shoot();
-                        shootCooldown = minShootCooldown;
+                        if (tryBotShoot(player, target)) {
+                            shootCooldown = minShootCooldown;
+                        }
                     }
                 }
                 case RETREAT -> {
@@ -1285,8 +1285,9 @@ public class BotAI extends BukkitRunnable {
                     }
                     bot.aimAtEntity(target, p2Loc, turnSpeed * 0.8f, aimInaccuracy);
                     if (shootCooldown <= 0 && canShootAtTarget && tickCount % 2 == 0 && reactionTicks <= 0) {
-                        bot.shoot();
-                        shootCooldown = minShootCooldown;
+                        if (tryBotShoot(player, target)) {
+                            shootCooldown = minShootCooldown;
+                        }
                     }
                 }
                 case SHIELD -> {
@@ -1296,8 +1297,9 @@ public class BotAI extends BukkitRunnable {
                     moveCombatRel(p1_x * (currentStrafeVal * strafeSpeed * 0.6), p1_z * (currentStrafeVal * strafeSpeed * 0.6));
                     bot.aimAtEntity(target, p2Loc, turnSpeed * 0.7f, aimInaccuracy);
                     if (shootCooldown <= 0 && canShootAtTarget && reactionTicks <= 0) {
-                        bot.shoot();
-                        shootCooldown = minShootCooldown;
+                        if (tryBotShoot(player, target)) {
+                            shootCooldown = minShootCooldown;
+                        }
                     }
                 }
                 case SNIPE -> {
@@ -1308,8 +1310,9 @@ public class BotAI extends BukkitRunnable {
                     }
                     bot.aimAtEntity(target, p2Loc, turnSpeed * 0.7f, aimInaccuracy * 0.7f);
                     if (shootCooldown <= 0 && canShootAtTarget && reactionTicks <= 0) {
-                        bot.shoot();
-                        shootCooldown = minShootCooldown;
+                        if (tryBotShoot(player, target)) {
+                            shootCooldown = minShootCooldown;
+                        }
                     }
                 }
                 case STRAFE, BALANCED -> {
@@ -1324,8 +1327,9 @@ public class BotAI extends BukkitRunnable {
                     }
                     bot.aimAtEntity(target, p2Loc, turnSpeed, aimInaccuracy);
                     if (shootCooldown <= 0 && canShootAtTarget && reactionTicks <= 0) {
-                        bot.shoot();
-                        shootCooldown = minShootCooldown;
+                        if (tryBotShoot(player, target)) {
+                            shootCooldown = minShootCooldown;
+                        }
                     }
                     if (tickCount % 40 == 3 && hasLos && ThreadLocalRandom.current().nextDouble() < factor) {
                         bot.block();
@@ -1514,6 +1518,65 @@ public class BotAI extends BukkitRunnable {
                 mX * (1.0 - blend) + learnedX * blend,
                 mZ * (1.0 - blend) + learnedZ * blend
         };
+    }
+
+    private boolean tryBotShoot(Player player, LivingEntity target) {
+        if (player == null || target == null || bot.getPlugin() == null) return false;
+        if (shootCooldown > 0 || reactionTicks > 0) return false;
+        PlayerData data = bot.getPlugin().getPlayerDataManager().getData(player.getUniqueId());
+        if (data == null) return false;
+        UUID uuid = player.getUniqueId();
+        boolean reloading = com.rounds.item.GunItem.isReloading(uuid);
+        boolean reloadShotCard = data.bloodCartridge > 0 || data.overheat > 0;
+        if (reloading) {
+            if (!reloadShotCard) return false;
+        } else if (data.ammo < 1.0) {
+            return false;
+        }
+        double effectiveAtkSpeed = Math.max(1.0 + data.atkSpeed, 0.2);
+        double cooldownTicks = Math.max(data.atks / effectiveAtkSpeed, 1.0);
+        if (!com.rounds.player.PlayerDataManager.GunCooldowns.canShoot(uuid, cooldownTicks)) {
+            return false;
+        }
+        if (!learnedShootAllowed(player, target)) return false;
+        bot.shoot();
+        return true;
+    }
+
+    private boolean learnedShootAllowed(Player player, LivingEntity target) {
+        if (bot.getPlugin() == null) return true;
+        LearnedBehavior learned = bot.getPlugin().getLearnedBehavior();
+        if (learned == null || !learned.isShootProbabilityActive()) return true;
+        Location eye = player.getEyeLocation();
+        Vector to = target.getEyeLocation().toVector().subtract(eye.toVector());
+        double distance = to.length();
+        if (distance < 0.001) return true;
+        double horizontal = Math.sqrt(to.getX() * to.getX() + to.getZ() * to.getZ());
+        double targetYaw = Math.toDegrees(Math.atan2(-to.getX(), to.getZ()));
+        double targetPitch = Math.toDegrees(-Math.atan2(to.getY(), Math.max(0.001, horizontal)));
+        double yawError = normalizeAngleDeg(targetYaw - eye.getYaw());
+        double pitchError = normalizeAngleDeg(targetPitch - eye.getPitch());
+        Vector direction = to.clone().normalize();
+        Vector velocity = target.getVelocity();
+        double radial = velocity.dot(direction);
+        Vector tangential = velocity.clone().subtract(direction.clone().multiply(radial));
+        double targetAngular = Math.toDegrees(Math.atan2(tangential.length(), Math.max(0.5, distance)));
+        boolean targetMoving = velocity.lengthSquared() > 0.0025;
+        double targetHealthRatio = target.getMaxHealth() > 0
+                ? target.getHealth() / target.getMaxHealth() : 1.0;
+        double probability = learned.shootProbability(distance, yawError, pitchError, targetAngular,
+                targetMoving, bot.isOnGround(), bot.getSkillFactor(), bot.getLastAimAngularSpeed(),
+                targetHealthRatio, getPlaystyle().name());
+        // Human probabilities are per 20 Hz frame; scale them to a ready-to-fire
+        // decision, with a small floor so low-confidence bots still eventually shoot.
+        double chance = Math.max(0.05, Math.min(0.95, probability * 1.5));
+        return ThreadLocalRandom.current().nextDouble() < chance;
+    }
+
+    private static double normalizeAngleDeg(double angle) {
+        while (angle > 180.0) angle -= 360.0;
+        while (angle < -180.0) angle += 360.0;
+        return angle;
     }
 
     private void moveCombatRel(double mX, double mZ) {

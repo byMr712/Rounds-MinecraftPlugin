@@ -242,6 +242,10 @@ public class FakeBot {
         return this.level / 10.0;
     }
 
+    public double getLastAimAngularSpeed() {
+        return this.lastAimAngularSpeed;
+    }
+
     public double getPersonaAimMultiplier() {
         return personaAimMultiplier;
     }

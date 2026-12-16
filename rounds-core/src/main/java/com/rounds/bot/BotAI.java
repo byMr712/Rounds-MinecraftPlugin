@@ -1476,7 +1476,7 @@ public class BotAI extends BukkitRunnable {
     private LearnedBehavior.MovementSuggestion learnedMovement(LearnedBehavior learned, Player player,
                                                                PlayerData data, double healthRatio,
                                                                double dist3D) {
-        if (learned == null || !learned.hasMovement()) return null;
+        if (learned == null || !(learned.hasMovement() || learned.hasLearnedJump())) return null;
         double ammoRatio = (data != null && data.maxAmmo > 0) ? data.ammo / data.maxAmmo : 1.0;
         boolean reloading = com.rounds.item.GunItem.isReloading(player.getUniqueId());
         Location loc = player.getLocation();
@@ -1499,7 +1499,7 @@ public class BotAI extends BukkitRunnable {
 
     private double[] blendLearnedMovement(LearnedBehavior learned, LearnedBehavior.MovementSuggestion suggestion,
                                           Player player, double mX, double mZ, double speedMult) {
-        if (learned == null || suggestion == null) return new double[]{mX, mZ};
+        if (learned == null || suggestion == null || !learned.hasMovement()) return new double[]{mX, mZ};
         double blend = learned.getMovementBlend();
         if (blend <= 0.0) return new double[]{mX, mZ};
         double yaw = Math.toRadians(player.getLocation().getYaw());

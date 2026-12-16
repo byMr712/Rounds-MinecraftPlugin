@@ -272,7 +272,8 @@ public final class LearnedBehavior {
                         ? (sampleAim ? "empirical" : "mean-only") : "legacy")
                 .append(String.format(" noise=%.2fx", aimNoiseScale))
                 .append(" move=").append(movement == null ? "none"
-                        : (movementActive ? (jumpActive ? "learned" : "learned-nojump") : "gated"))
+                        : (movementActive ? (jumpActive ? "learned" : "learned-nojump")
+                        : (jumpActive ? "gated-jump" : "gated")))
                 .append(String.format(" move-blend=%.2f", movementBlend))
                 .append(" goals=").append(goals == null || !enableGoals ? "none"
                         : (!goals.active ? "gated"
@@ -361,7 +362,7 @@ public final class LearnedBehavior {
                                               boolean onGround, boolean shieldActive, boolean reloading,
                                               boolean insideZone, double edgeDistance,
                                               double prevForward, double prevRight, String style) {
-        if (!hasMovement() || movement == null) return null;
+        if (!isActive() || movement == null || (!movementActive && !jumpActive)) return null;
         String key = style != null ? style.toUpperCase() : "";
         MovementWeights weights = movement.styles.getOrDefault(key, movement.global);
         double[] features = movementFeatures(hpRatio, ammoRatio, enemyDistance, onGround,
@@ -372,8 +373,12 @@ public final class LearnedBehavior {
             double s = i < movement.std.length ? movement.std[i] : 1.0;
             normalized[i] = (features[i] - m) / (s < 1e-6 ? 1.0 : s);
         }
-        double forward = clamp(dot(weights.forward, normalized), -1.0, 1.0);
-        double right = clamp(dot(weights.right, normalized), -1.0, 1.0);
+        double forward = 0.0;
+        double right = 0.0;
+        if (movementActive) {
+            forward = clamp(dot(weights.forward, normalized), -1.0, 1.0);
+            right = clamp(dot(weights.right, normalized), -1.0, 1.0);
+        }
         double jump = 0.0;
         if (jumpActive && weights.jump != null && weights.jump.length == MOVEMENT_FEATURE_COUNT) {
             double z = dot(weights.jump, normalized);

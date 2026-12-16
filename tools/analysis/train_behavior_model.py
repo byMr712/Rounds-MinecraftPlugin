@@ -558,7 +558,7 @@ def train_goals(frames: list[dict], l2: float):
         "hold_threshold": 0.60,
         "retreat_threshold": 0.65,
         "hold_active": bool(hold["auc"] >= 0.70),
-        "retreat_active": bool(retreat["auc"] >= 0.65),
+        "retreat_active": bool(retreat["auc"] >= 0.65 and retreat["precision"] >= 0.35),
     }
     model["active"] = model["hold_active"] or model["retreat_active"]
     metrics = {

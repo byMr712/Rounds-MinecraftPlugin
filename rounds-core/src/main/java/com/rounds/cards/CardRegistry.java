@@ -100,7 +100,7 @@ public class CardRegistry {
         return false;
     }
 
-    private static final Set<String> REMOVED_BUILTIN_CARDS = new HashSet<>(List.of("remote.yml"));
+    private static final Set<String> REMOVED_BUILTIN_CARDS = new HashSet<>(List.of("remote.yml", "sneaky.yml"));
 
     private void removeDeletedBuiltinCards() {
         for (String name : REMOVED_BUILTIN_CARDS) {
@@ -598,11 +598,40 @@ public class CardRegistry {
             }
             result.add(chosen);
             int family = chosen.getFamilyId();
-            pool.removeIf(c -> c.getFamilyId() == family);
+            int chosenHoming = homingMask(chosen);
+            pool.removeIf(c -> c.getFamilyId() == family
+                    || (chosenHoming != 0 && homingConflict(chosenHoming, homingMask(c))));
             totalWeight = 0;
             for (Card c : pool) totalWeight += (weighted ? c.getRarity().getWeight() : 1);
         }
         return result;
+    }
+
+    private static final int HOMING_DIRECT = 1;
+    private static final int HOMING_ALMOST = 2;
+    private static final int HOMING_BOUNCE = 4;
+
+    private static int homingMask(Card card) {
+        if (card == null || card.getEffects() == null) return 0;
+        int mask = 0;
+        for (String raw : card.getEffects().keySet()) {
+            String key = raw.toLowerCase(Locale.ROOT).replace('_', '-');
+            if (key.equals("homing")) mask |= HOMING_DIRECT;
+            else if (key.equals("homing-on-block")) mask |= HOMING_ALMOST;
+            else if (key.equals("tg-bounce") || key.equals("target-bounce")) mask |= HOMING_BOUNCE;
+        }
+        return mask;
+    }
+
+    private static boolean homingConflict(int a, int b) {
+        if (a == 0 || b == 0) return false;
+        // Bounce homing conflicts with every homing variant.
+        if ((a & HOMING_BOUNCE) != 0 || (b & HOMING_BOUNCE) != 0) return true;
+        // Direct homing cards are mutually exclusive.
+        if ((a & HOMING_DIRECT) != 0 && (b & HOMING_DIRECT) != 0) return true;
+        // Almost Homing is the only exception and may pair with one direct
+        // homing card, but not with another Almost Homing or bounce homing.
+        return (a & HOMING_ALMOST) != 0 && (b & HOMING_ALMOST) != 0;
     }
 
     private void removeUnavailableForPlayer(List<Card> pool, org.bukkit.entity.Player player) {
@@ -610,14 +639,18 @@ public class CardRegistry {
         com.rounds.player.PlayerData data = plugin.getPlayerDataManager().getData(player.getUniqueId());
         if (data == null) return;
         Map<Integer, Rarity> highestOwned = new HashMap<>();
+        int ownedHoming = 0;
         for (int ownedId : data.getOwnedCards()) {
             Card owned = getCard(ownedId);
             if (owned != null) {
                 highestOwned.merge(owned.getFamilyId(), owned.getRarity(),
                         (r1, r2) -> r1.ordinal() >= r2.ordinal() ? r1 : r2);
+                ownedHoming |= homingMask(owned);
             }
         }
+        final int ownedHomingMask = ownedHoming;
         pool.removeIf(c -> {
+            if (homingConflict(homingMask(c), ownedHomingMask)) return true;
             Rarity ownedRarity = highestOwned.get(c.getFamilyId());
             if (ownedRarity == null) return false;
             // Stackable families may be offered again at the same rarity
@@ -651,10 +684,14 @@ public class CardRegistry {
 
         List<Card> result = new ArrayList<>();
         Set<Integer> usedFamilies = new HashSet<>();
+        int selectedHoming = 0;
         for (Card c : pool) {
             if (result.size() >= count) break;
             if (!usedFamilies.add(c.getFamilyId())) continue;
+            int mask = homingMask(c);
+            if (homingConflict(mask, selectedHoming)) continue;
             result.add(c);
+            selectedHoming |= mask;
         }
         return result;
     }

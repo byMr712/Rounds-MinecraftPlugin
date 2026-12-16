@@ -251,11 +251,10 @@ public class PlayerDataManager implements Listener {
 
         if (saved.ownedCards != null && !saved.ownedCards.isEmpty()) {
             for (int cardId : saved.ownedCards) {
-                data.setCard(cardId, true);
                 Card card = plugin.getCardManager().getRegistry().getCard(cardId);
-                if (card != null) {
-                    card.apply(player, data, false);
-                }
+                if (card == null) continue;
+                data.setCard(cardId, true);
+                card.apply(player, data, false);
             }
             com.rounds.stats.MatchStatsManager.setCardsCount(uuid, data.getOwnedCards().size());
         } else if (saved.stats != null && !saved.stats.isEmpty()) {

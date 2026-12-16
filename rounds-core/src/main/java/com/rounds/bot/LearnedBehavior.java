@@ -8,8 +8,10 @@ import com.rounds.RoundsPlugin;
 import org.bukkit.configuration.file.FileConfiguration;
 
 import java.io.File;
+import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ThreadLocalRandom;
@@ -122,9 +124,11 @@ public final class LearnedBehavior {
         if (!readme.exists()) {
             try {
                 Files.writeString(readme.toPath(),
-                        "Place behavior_policy.json here.\n"
-                                + "Generate it with tools/analysis/build_behavior_dataset.py and\n"
-                                + "tools/analysis/train_behavior_model.py, then run /rbot policy reload.\n"
+                        "behavior_policy.json is extracted from the plugin on first start.\n"
+                                + "Replace it with a policy trained on your own server, or set\n"
+                                + "bots.learned-behavior.enabled: false in config.yml.\n"
+                                + "After replacing the file run /rbot policy reload.\n"
+                                + "The policy works even when gameplay recording is disabled.\n"
                                 + "The policy stays inactive until it contains real human samples.\n",
                         StandardCharsets.UTF_8);
             } catch (Throwable ignored) {
@@ -163,6 +167,9 @@ public final class LearnedBehavior {
         if (!enabled || !config.getBoolean("bots.learned-behavior.auto-load", true)) return;
 
         File file = resolveFile(modelPath);
+        if (!file.isFile() && "behavior/behavior_policy.json".equals(modelPath.replace('\\', '/'))) {
+            extractBundledPolicy(file);
+        }
         if (!file.isFile()) {
             lastError = "not found: " + file.getPath();
             return;
@@ -208,6 +215,16 @@ public final class LearnedBehavior {
         File file = new File(configured);
         if (file.isAbsolute()) return file;
         return new File(plugin.getDataFolder(), configured);
+    }
+
+    private void extractBundledPolicy(File target) {
+        try (InputStream in = plugin.getResource("behavior/behavior_policy.json")) {
+            if (in == null) return;
+            File parent = target.getParentFile();
+            if (parent != null && !parent.exists()) parent.mkdirs();
+            Files.copy(in, target.toPath(), StandardCopyOption.REPLACE_EXISTING);
+        } catch (Throwable ignored) {
+        }
     }
 
     public boolean isEnabled() {

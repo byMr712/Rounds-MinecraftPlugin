@@ -181,9 +181,12 @@ bots:
     # Card draft exploration rate (0.0 = always best card, 1.0 = random)
     card-exploration: 0.12
   # Offline behavior-cloning policy trained from human telemetry.
-  # The plugin only evaluates the exported linear model; training is done by
-  # tools/analysis/train_behavior_model.py. Without a model bots keep the
-  # hand-written heuristics.
+  # The plugin only evaluates the exported model; training is done offline by
+  # tools/analysis/train_behavior_model.py. A default policy is bundled with the
+  # plugin and extracted to behavior/behavior_policy.json on first start.
+  # It is independent of gameplay recording and works even when
+  # record_players_gameplay_for_training_bots is false. Without a model bots
+  # keep the hand-written heuristics.
   learned-behavior:
     enabled: true
     auto-load: true

@@ -58,8 +58,6 @@ public class CardRegistry {
         customDir.mkdirs();
 
         extractBuiltinCards();
-        removeDeletedBuiltinCards();
-        migrateLegacyIfNeeded();
         loadFromDir(cardsRoot);
 
         long legendaries = cards.values().stream().filter(c -> c.isEnabled()
@@ -100,75 +98,6 @@ public class CardRegistry {
         return false;
     }
 
-    private static final Set<String> REMOVED_BUILTIN_CARDS = new HashSet<>(List.of("remote.yml", "sneaky.yml"));
-
-    private void removeDeletedBuiltinCards() {
-        for (String name : REMOVED_BUILTIN_CARDS) {
-            File stale = new File(originalDir, name);
-            if (stale.isFile() && stale.delete()) {
-                plugin.getLogger().info("Removed removed builtin card: " + name);
-            }
-        }
-    }
-
-    private void migrateLegacyIfNeeded() {
-        File legacyFile = new File(dataFolder, "cards.yml");
-        if (!legacyFile.exists()) return;
-        if (hasCardFiles(originalDir)) {
-            legacyFile.renameTo(new File(dataFolder, "cards.yml.legacy-backup"));
-            return;
-        }
-
-        YamlConfiguration config = YamlConfiguration.loadConfiguration(legacyFile);
-        ConfigurationSection cardsSection = config.getConfigurationSection("cards");
-        if (cardsSection == null) return;
-
-        for (String key : cardsSection.getKeys(false)) {
-            ConfigurationSection cardSection = cardsSection.getConfigurationSection(key);
-            if (cardSection == null) continue;
-
-            try {
-                int id = Integer.parseInt(key);
-                String nameRaw = cardSection.getString("name", "Card #" + id);
-                String cleanName = nameRaw.replaceAll("&[0-9a-fk-or]", "").trim();
-                String slug = cleanName.replaceAll("[^a-zA-Z0-9]+", "-").replaceAll("^-|-$", "").toLowerCase();
-
-                YamlConfiguration cardFile = new YamlConfiguration();
-                cardFile.set("id", id);
-                cardFile.set("name.en", nameRaw);
-                cardFile.set("description.en", cardSection.getString("description", ""));
-                cardFile.set("material", cardSection.getString("material", "PAPER"));
-                cardFile.set("rarity", cardSection.getString("rarity", "COMMON"));
-                cardFile.set("enabled", cardSection.getBoolean("enabled", true));
-
-                ConfigurationSection effectsSection = cardSection.getConfigurationSection("effects");
-                if (effectsSection != null) {
-                    for (String effectKey : effectsSection.getKeys(false)) {
-                        cardFile.set("effects." + effectKey, effectsSection.getDouble(effectKey));
-                    }
-                }
-
-                List<String> commands = cardSection.getStringList("commands");
-                if (!commands.isEmpty()) cardFile.set("commands", commands);
-
-                String script = cardSection.getString("script", null);
-                if (script != null) cardFile.set("script", script);
-
-                cardFile.save(new File(originalDir, slug + ".yml"));
-            } catch (Exception e) {
-                // skip
-            }
-        }
-
-        legacyFile.renameTo(new File(dataFolder, "cards.yml.legacy-backup"));
-    }
-
-    private boolean hasCardFiles(File dir) {
-        if (!dir.exists()) return false;
-        File[] files = dir.listFiles((d, name) -> name.endsWith(".yml"));
-        return files != null && files.length > 0;
-    }
-
     private void loadFromDir(File dir) {
         if (!dir.exists()) return;
         File[] files = dir.listFiles();
@@ -204,7 +133,7 @@ public class CardRegistry {
         }
     }
 
-    // One file = one card family. No "variations" list -> single card (legacy format).
+    // One file = one card family. A file without "variations" defines a single card.
     // Each variation entry: rarity, description {ru/en}, effects; optional: id, material.
     // Default ids: first variation inherits the file id, the rest get id*100+index (e.g. 30 -> 3002, 3003...).
     private Card parseSingleCard(YamlConfiguration config, int id) {

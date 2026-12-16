@@ -149,48 +149,7 @@ public class PlayerDataManager implements Listener {
         yml.set(path + ".name", data.playerName);
         yml.set(path + ".pending-cards", pendingCardIds);
 
-        yml.set(path + ".stats.dmg", data.dmg);
-        yml.set(path + ".stats.atks", data.atks);
-        yml.set(path + ".stats.atk-speed", data.atkSpeed);
-        yml.set(path + ".stats.atkr", data.atkr);
-        yml.set(path + ".stats.bounce", data.bouncePl);
-        yml.set(path + ".stats.ammo", data.ammo);
-        yml.set(path + ".stats.max-ammo", data.maxAmmo);
-        yml.set(path + ".stats.bullets", data.bullets);
-        yml.set(path + ".stats.cold", data.cold);
-        yml.set(path + ".stats.poison", data.poison);
-        yml.set(path + ".stats.toxic-cloud", data.toxicCloud);
-        yml.set(path + ".stats.leech", data.leech);
-        yml.set(path + ".stats.tg-bounce", data.tgBounce);
-        yml.set(path + ".stats.homing", data.homing);
-        yml.set(path + ".stats.homing-on-block", data.homingOnBlock);
-        yml.set(path + ".stats.poison-lvl", data.poisonLvl);
-        yml.set(path + ".stats.cold-lvl", data.coldLvl);
-        yml.set(path + ".stats.parazit-lvl", data.parazitLvl);
-        yml.set(path + ".stats.parazit", data.parazit);
-        yml.set(path + ".stats.hp", data.hp);
-        yml.set(path + ".stats.shield-cooldown", data.shieldCooldown);
-                yml.set(path + ".stats.bomb-bullet", data.bombBullet);
-        yml.set(path + ".stats.bomb-on-block", data.bombOnBlock);
 
-        yml.set(path + ".stats.bullet-speed", data.bulletSpeed);
-        yml.set(path + ".stats.empower", data.empower);
-        yml.set(path + ".stats.empower-charge", data.empowerCharge);
-        yml.set(path + ".stats.dark-strength", data.darkStrength);
-        yml.set(path + ".stats.big-bullet", data.bigBullet);
-        yml.set(path + ".stats.grow", data.grow);
-        yml.set(path + ".stats.truster-lvl", data.trusterLvl);
-        yml.set(path + ".stats.jump-height", data.jumpHeight);
-        yml.set(path + ".stats.dark", data.dark);
-        yml.set(path + ".stats.atks-reload", data.atksReload);
-        yml.set(path + ".stats.pristine-perseverance", data.pristinePerseverance);
-        yml.set(path + ".stats.block-cd", data.blockCd);
-        yml.set(path + ".stats.block-cd-mult", data.blockCdMult);
-        yml.set(path + ".stats.hp-cost", data.hpCost);
-        yml.set(path + ".stats.overheat", data.overheat);
-        yml.set(path + ".stats.blood-cartridge", data.bloodCartridge);
-        yml.set(path + ".stats.blood-cartridge-hp-cost", data.bloodCartridgeHpCost);
-        yml.set(path + ".stats.blood-cartridge-dmg-bonus", data.bloodCartridgeDmgBonus);
 
         yml.set(path + ".cards", new ArrayList<>(data.getOwnedCards()));
         try {
@@ -227,14 +186,7 @@ public class PlayerDataManager implements Listener {
 
         List<Integer> ownedCards = yml.getIntegerList(path + ".cards");
 
-        Map<String, Double> stats = new HashMap<>();
-        YamlConfiguration sec = yml;
-        for (String key : STAT_KEYS.keySet()) {
-            String ymlKey = key.replace('_', '-');
-            stats.put(key, sec.getDouble(path + ".stats." + ymlKey, 0));
-        }
-
-        return new SavedPlayerData(team, pendingCards, ownedCards, stats);
+        return new SavedPlayerData(team, pendingCards, ownedCards);
     }
 
     public void applySavedData(UUID uuid, SavedPlayerData saved) {
@@ -257,45 +209,6 @@ public class PlayerDataManager implements Listener {
                 card.apply(player, data, false);
             }
             com.rounds.stats.MatchStatsManager.setCardsCount(uuid, data.getOwnedCards().size());
-        } else if (saved.stats != null && !saved.stats.isEmpty()) {
-            data.dmg = saved.stats.getOrDefault("dmg", 1.0);
-            data.atks = saved.stats.getOrDefault("atks", 20.0);
-            data.atkSpeed = saved.stats.getOrDefault("atk-speed", 0.0);
-            data.atkr = saved.stats.getOrDefault("atkr", 0.0);
-            data.bouncePl = saved.stats.getOrDefault("bounce", 0.0);
-            data.ammo = saved.stats.getOrDefault("ammo", DefaultStats.get().ammo);
-            double restoredMaxAmmo = saved.stats.getOrDefault("max-ammo", 0.0);
-            data.maxAmmo = restoredMaxAmmo >= 1 ? restoredMaxAmmo : DefaultStats.get().maxAmmo;
-            data.ammo = Math.min(Math.max(data.ammo, 1), data.maxAmmo);
-            data.bullets = saved.stats.getOrDefault("bullets", 1.0);
-            data.cold = saved.stats.getOrDefault("cold", 0.0);
-            data.poison = saved.stats.getOrDefault("poison", 0.0);
-            data.toxicCloud = saved.stats.getOrDefault("toxic_cloud", 0.0);
-            data.leech = saved.stats.getOrDefault("leech", 0.0);
-            data.tgBounce = saved.stats.getOrDefault("tg_bounce", 0.0);
-            data.homing = saved.stats.getOrDefault("homing", 0.0);
-            data.homingOnBlock = saved.stats.getOrDefault("homing_on_block", 0.0);
-            data.poisonLvl = saved.stats.getOrDefault("poison_lvl", 0.0);
-            data.coldLvl = saved.stats.getOrDefault("cold_lvl", 0.0);
-            data.parazitLvl = saved.stats.getOrDefault("parazit_lvl", 0.0);
-            data.parazit = saved.stats.getOrDefault("parazit", 0.0);
-            data.hp = saved.stats.getOrDefault("hp", 20.0);
-            data.shieldCooldown = saved.stats.getOrDefault("shield_cooldown", 0.0);
-            data.bombBullet = saved.stats.getOrDefault("bomb_bullet", 0.0);
-            data.bombOnBlock = saved.stats.getOrDefault("bomb_on_block", 0.0);
-            data.bulletSpeed = saved.stats.getOrDefault("bullet_speed", 1.0);
-            data.empower = saved.stats.getOrDefault("empower", 0.0);
-            data.empowerCharge = saved.stats.getOrDefault("empower_charge", 0.0);
-            data.darkStrength = saved.stats.getOrDefault("dark_strength", 0.0);
-            data.bigBullet = saved.stats.getOrDefault("big_bullet", 0.0);
-            data.grow = saved.stats.getOrDefault("grow", 0.0);
-            data.trusterLvl = saved.stats.getOrDefault("truster_lvl", 0.0);
-            data.jumpHeight = saved.stats.getOrDefault("jump_height", 0.0);
-            data.dark = saved.stats.getOrDefault("dark", 0.0);
-            data.atksReload = saved.stats.getOrDefault("atks_reload", 0.0);
-            data.pristinePerseverance = saved.stats.getOrDefault("pristine_perseverance", 0.0);
-            data.blockCd = saved.stats.getOrDefault("block_cd", 0.0);
-            data.blockCdMult = saved.stats.getOrDefault("block_cd_mult", 1.0);
         }
 
         if (player != null && player.isOnline()) {
@@ -325,48 +238,7 @@ public class PlayerDataManager implements Listener {
         yml.set(path + ".pending-cards", pendingCardIds);
         yml.set(path + ".was-active", activePlayers.contains(uuid));
 
-        yml.set(path + ".stats.dmg", data.dmg);
-        yml.set(path + ".stats.atks", data.atks);
-        yml.set(path + ".stats.atk-speed", data.atkSpeed);
-        yml.set(path + ".stats.atkr", data.atkr);
-        yml.set(path + ".stats.bounce", data.bouncePl);
-        yml.set(path + ".stats.ammo", data.ammo);
-        yml.set(path + ".stats.max-ammo", data.maxAmmo);
-        yml.set(path + ".stats.bullets", data.bullets);
-        yml.set(path + ".stats.cold", data.cold);
-        yml.set(path + ".stats.poison", data.poison);
-        yml.set(path + ".stats.toxic-cloud", data.toxicCloud);
-        yml.set(path + ".stats.leech", data.leech);
-        yml.set(path + ".stats.tg-bounce", data.tgBounce);
-        yml.set(path + ".stats.homing", data.homing);
-        yml.set(path + ".stats.homing-on-block", data.homingOnBlock);
-        yml.set(path + ".stats.poison-lvl", data.poisonLvl);
-        yml.set(path + ".stats.cold-lvl", data.coldLvl);
-        yml.set(path + ".stats.parazit-lvl", data.parazitLvl);
-        yml.set(path + ".stats.parazit", data.parazit);
-        yml.set(path + ".stats.hp", data.hp);
-        yml.set(path + ".stats.shield-cooldown", data.shieldCooldown);
-                yml.set(path + ".stats.bomb-bullet", data.bombBullet);
-        yml.set(path + ".stats.bomb-on-block", data.bombOnBlock);
 
-        yml.set(path + ".stats.bullet-speed", data.bulletSpeed);
-        yml.set(path + ".stats.empower", data.empower);
-        yml.set(path + ".stats.empower-charge", data.empowerCharge);
-        yml.set(path + ".stats.dark-strength", data.darkStrength);
-        yml.set(path + ".stats.big-bullet", data.bigBullet);
-        yml.set(path + ".stats.grow", data.grow);
-        yml.set(path + ".stats.truster-lvl", data.trusterLvl);
-        yml.set(path + ".stats.jump-height", data.jumpHeight);
-        yml.set(path + ".stats.dark", data.dark);
-        yml.set(path + ".stats.atks-reload", data.atksReload);
-        yml.set(path + ".stats.pristine-perseverance", data.pristinePerseverance);
-        yml.set(path + ".stats.block-cd", data.blockCd);
-        yml.set(path + ".stats.block-cd-mult", data.blockCdMult);
-        yml.set(path + ".stats.hp-cost", data.hpCost);
-        yml.set(path + ".stats.overheat", data.overheat);
-        yml.set(path + ".stats.blood-cartridge", data.bloodCartridge);
-        yml.set(path + ".stats.blood-cartridge-hp-cost", data.bloodCartridgeHpCost);
-        yml.set(path + ".stats.blood-cartridge-dmg-bonus", data.bloodCartridgeDmgBonus);
 
         yml.set(path + ".cards", new ArrayList<>(data.getOwnedCards()));
         try {
@@ -380,7 +252,7 @@ public class PlayerDataManager implements Listener {
         flushStore();
     }
 
-    // ==================== Legacy active-players.yml tracking ====================
+    // ==================== Active-players.yml tracking ====================
 
     private void saveActivePlayers() {
         // Пишем в общий кэш, а не в новый конфиг — иначе терялись бы секции players.*.
@@ -397,22 +269,9 @@ public class PlayerDataManager implements Listener {
     private void loadActivePlayers() {
         if (!activeFile.exists()) return;
         YamlConfiguration config = YamlConfiguration.loadConfiguration(activeFile);
-
-        if (config.contains("active-list")) {
-            List<String> uuids = config.getStringList("active-list");
-            for (String s : uuids) {
-                try { activePlayers.add(UUID.fromString(s)); } catch (IllegalArgumentException ignored) {}
-            }
-            return;
-        }
-
-        var section = config.getConfigurationSection("players");
-        if (section == null) return;
-        for (String key : section.getKeys(false)) {
-            String uuidStr = section.getString(key);
-            if (uuidStr != null) {
-                try { activePlayers.add(UUID.fromString(uuidStr)); } catch (IllegalArgumentException ignored) {}
-            }
+        List<String> uuids = config.getStringList("active-list");
+        for (String s : uuids) {
+            try { activePlayers.add(UUID.fromString(s)); } catch (IllegalArgumentException ignored) {}
         }
     }
 
@@ -1057,14 +916,12 @@ public class PlayerDataManager implements Listener {
         public final GameTeam team;
         public final List<Integer> pendingCardIds;
         public final List<Integer> ownedCards;
-        public final Map<String, Double> stats;
 
         public SavedPlayerData(GameTeam team, List<Integer> pendingCardIds,
-                               List<Integer> ownedCards, Map<String, Double> stats) {
+                               List<Integer> ownedCards) {
             this.team = team;
             this.pendingCardIds = pendingCardIds;
             this.ownedCards = ownedCards;
-            this.stats = stats;
         }
     }
 }

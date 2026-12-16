@@ -277,8 +277,9 @@ public final class LearnedBehavior {
                 .append(" bot_samples=").append(botSamples)
                 .append(" styles=").append(styles.size())
                 .append(String.format(" blend=%.2f", blend))
-                .append(" aim=").append(global != null && global.empirical()
-                        ? (sampleAim ? "empirical" : "mean-only") : "legacy")
+                .append(" aim=").append(global == null ? "none"
+                        : (sampleAim && global.yawQuantiles.length >= 2 && global.pitchQuantiles.length >= 2
+                        ? "empirical" : "mean-only"))
                 .append(String.format(" noise=%.2fx", aimNoiseScale))
                 .append(" move=").append(movement == null ? "none"
                         : (movementActive ? (jumpActive ? "learned" : "learned-nojump")
@@ -313,22 +314,11 @@ public final class LearnedBehavior {
         double pitch = dot(model.pitchWeights, normalize(features)) * 90.0;
         if (!Double.isFinite(yaw) || !Double.isFinite(pitch)) return null;
 
-        if (model.empirical && sampleAim
-                && model.yawQuantiles.length >= 2 && model.pitchQuantiles.length >= 2) {
+        if (sampleAim && model.yawQuantiles.length >= 2 && model.pitchQuantiles.length >= 2) {
             // Sample from the human residual distribution. Heavy tails, small
             // corrections and occasional flicks stay in the same proportions.
             yaw += sampleQuantile(model.yawQuantiles) * 180.0 * aimNoiseScale;
             pitch += sampleQuantile(model.pitchQuantiles) * 90.0 * aimNoiseScale;
-        } else if (model.gaussian && sampleAim) {
-            // Gaussian fallback for policies without empirical quantiles.
-            double yawStd = model.yawStd > 0.0 ? model.yawStd * 180.0 : model.yawResidual * 180.0;
-            double pitchStd = model.pitchStd > 0.0 ? model.pitchStd * 90.0 : model.pitchResidual * 90.0;
-            yaw += ThreadLocalRandom.current().nextGaussian() * yawStd * aimNoiseScale;
-            pitch += ThreadLocalRandom.current().nextGaussian() * pitchStd * aimNoiseScale;
-        } else if (model.yawResidual > 0.0) {
-            // Legacy deterministic policies keep the old restrained jitter.
-            yaw += ThreadLocalRandom.current().nextGaussian() * model.yawResidual * 0.25;
-            pitch += ThreadLocalRandom.current().nextGaussian() * model.pitchResidual * 0.25;
         }
 
         yaw = clamp(yaw, -maxTurnDeg, maxTurnDeg);
@@ -556,16 +546,8 @@ public final class LearnedBehavior {
         JsonObject aim = object.getAsJsonObject("aim");
         double[] yaw = readWeights(aim, "yaw_weights");
         double[] pitch = readWeights(aim, "pitch_weights");
-        boolean empirical = "empirical".equalsIgnoreCase(
-                aim.has("distribution") ? aim.get("distribution").getAsString() : "");
-        boolean gaussian = empirical || "gaussian".equalsIgnoreCase(
-                aim.has("distribution") ? aim.get("distribution").getAsString() : "");
-        double yawStd = aim.has("yaw_std") ? aim.get("yaw_std").getAsDouble() : 0.0;
-        double pitchStd = aim.has("pitch_std") ? aim.get("pitch_std").getAsDouble() : 0.0;
         double[] yawQuantiles = readFlexibleArray(aim, "yaw_quantiles");
         double[] pitchQuantiles = readFlexibleArray(aim, "pitch_quantiles");
-        double yawResidual = aim.has("yaw_residual_std") ? aim.get("yaw_residual_std").getAsDouble() : 0.0;
-        double pitchResidual = aim.has("pitch_residual_std") ? aim.get("pitch_residual_std").getAsDouble() : 0.0;
         double[] shoot = null;
         double shootBias = 0.0;
         if (object.has("shoot")) {
@@ -576,8 +558,7 @@ public final class LearnedBehavior {
             }
             shootBias = shootObject.has("bias") ? shootObject.get("bias").getAsDouble() : 0.0;
         }
-        return new Model(yaw, pitch, empirical, gaussian, yawStd, pitchStd,
-                yawQuantiles, pitchQuantiles, yawResidual, pitchResidual, shoot, shootBias);
+        return new Model(yaw, pitch, yawQuantiles, pitchQuantiles, shoot, shootBias);
     }
 
     private static MovementModel parseMovement(JsonObject object) {
@@ -708,9 +689,7 @@ public final class LearnedBehavior {
     }
 
     private record Model(double[] yawWeights, double[] pitchWeights,
-                         boolean empirical, boolean gaussian, double yawStd, double pitchStd,
                          double[] yawQuantiles, double[] pitchQuantiles,
-                         double yawResidual, double pitchResidual,
                          double[] shootWeights, double shootBias) {
     }
 }

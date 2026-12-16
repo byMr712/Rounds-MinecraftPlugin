@@ -21,7 +21,6 @@ public class Messages {
 
     // Язык по умолчанию и «легасные» значения конфига до переезда на папку lang/.
     private static final String DEFAULT_LANG = "EN_en";
-    private static final Map<String, String> LEGACY_IDS = Map.of("ru", "RU_ru", "en", "EN_en");
 
     private static RoundsPlugin plugin;
     private static String language = DEFAULT_LANG;
@@ -82,8 +81,6 @@ public class Messages {
     public static String resolveLanguage(String input) {
         if (input == null || input.isEmpty()) return null;
         if (available.contains(input)) return input; // точное совпадение с именем файла
-        String legacy = LEGACY_IDS.get(input.toLowerCase(Locale.ROOT)); // старые "ru"/"en"
-        if (legacy != null && available.contains(legacy)) return legacy;
         for (String id : available) { // регистронезависимо
             if (id.equalsIgnoreCase(input)) return id;
         }

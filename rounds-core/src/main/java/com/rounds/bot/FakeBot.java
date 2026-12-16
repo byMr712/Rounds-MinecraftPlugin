@@ -29,7 +29,7 @@ public class FakeBot {
     private UUID uuid;
     private NmsPlayerHandle handle;
     private final BotAI ai;
-    private BotStrategy strategy = BotStrategy.BALANCED;
+    private BotStrategy strategy = BotStrategy.AGGRESSIVE_FLANKER;
     private int level;
     private com.rounds.teams.TeamManager.GameTeam assignedTeam;
     private double velY = 0.0;

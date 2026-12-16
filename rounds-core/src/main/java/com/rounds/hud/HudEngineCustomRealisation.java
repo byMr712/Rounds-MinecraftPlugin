@@ -254,18 +254,6 @@ public final class HudEngineCustomRealisation implements Listener {
     }
 
     /**
-     * Backward-compatible overload.
-     */
-    public static Component compileTitle(int rounds, int redWins, int greenWins, int yellowWins, int blueWins) {
-        List<GameTeam> teams = new ArrayList<>();
-        if (redWins > 0 || (greenWins == 0 && yellowWins == 0 && blueWins == 0)) teams.add(GameTeam.RED);
-        if (greenWins > 0) teams.add(GameTeam.GREEN);
-        if (yellowWins > 0) teams.add(GameTeam.YELLOW);
-        if (blueWins > 0 || teams.size() < 2) teams.add(GameTeam.BLUE);
-        return compileTitle(rounds, teams, null);
-    }
-
-    /**
      * Compiles dynamic Adventure Component showing only active teams stacked from top down.
      */
     public static Component compileTitle(int rounds, List<GameTeam> activeTeams, TeamManager tm) {

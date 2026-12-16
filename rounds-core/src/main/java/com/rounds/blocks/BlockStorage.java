@@ -119,13 +119,6 @@ public class BlockStorage {
         return result;
     }
 
-    /**
-     * Backward-compatible overload using the map's default square.
-     */
-    public List<Location> getSpawnBlocksInZone(MapBlock zone) {
-        return getSpawnBlocksInZone(defaultBounds(zone));
-    }
-
     // --- Zone bounds ---
 
     /** Square bounds derived from the map center block and its default size. */

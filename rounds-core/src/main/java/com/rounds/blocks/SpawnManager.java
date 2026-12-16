@@ -65,13 +65,4 @@ public class SpawnManager {
         }
         return result;
     }
-
-    /**
-     * Backward-compatible overload without explicit center.
-     * Calculates the geometric center of available spawns automatically.
-     */
-    public static Map<GameTeam, Location> assignSpawns(
-            Collection<GameTeam> teams, List<Location> spawns) {
-        return assignSpawns(teams, spawns, null);
-    }
 }

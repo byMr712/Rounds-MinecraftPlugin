@@ -4,11 +4,7 @@ public enum BotStrategy {
     AGGRESSIVE_FLANKER,
     TACTICAL_SNIPER,
     DEFENSIVE_TURTLE,
-    ERRATIC_BRAWLER,
-    // Legacy compatibility aliases
-    AGGRESSIVE,
-    DEFENSIVE,
-    BALANCED;
+    ERRATIC_BRAWLER;
 
     public static BotAI.BotPlaystyle toPlaystyle(String str) {
         if (str == null) return BotAI.BotPlaystyle.AGGRESSIVE_FLANKER;
@@ -23,7 +19,7 @@ public enum BotStrategy {
     }
 
     public static BotStrategy fromString(String str) {
-        if (str == null) return BALANCED;
+        if (str == null) return AGGRESSIVE_FLANKER;
         BotAI.BotPlaystyle ps = toPlaystyle(str);
         return switch (ps) {
             case TACTICAL_SNIPER -> TACTICAL_SNIPER;

@@ -568,29 +568,16 @@ public class CardRegistry {
     }
 
     public List<Card> getRandomCards(int count, org.bukkit.entity.Player player) {
+        return getRandomCards(count, player, null);
+    }
+
+    public List<Card> getRandomCards(int count, org.bukkit.entity.Player player,
+                                     Set<Integer> excludedFamilies) {
         List<Card> pool = getEnabledCards();
-        if (player != null && plugin != null && plugin.getPlayerDataManager() != null) {
-            com.rounds.player.PlayerData data = plugin.getPlayerDataManager().getData(player.getUniqueId());
-            if (data != null) {
-                Map<Integer, Rarity> highestOwned = new HashMap<>();
-                for (int ownedId : data.getOwnedCards()) {
-                    Card owned = getCard(ownedId);
-                    if (owned != null) {
-                        highestOwned.merge(owned.getFamilyId(), owned.getRarity(),
-                                (r1, r2) -> r1.ordinal() >= r2.ordinal() ? r1 : r2);
-                    }
-                }
-                pool.removeIf(c -> {
-                    // Stackable families may be offered again: taking a second
-                    // Phoenix adds another revive, taking a second damage/bullet
-                    // card adds its numeric effect. Unique mechanics are hidden
-                    // once the player owns the same or a higher rarity.
-                    if (CardStacking.isStackable(c)) return false;
-                    Rarity ownedRarity = highestOwned.get(c.getFamilyId());
-                    return ownedRarity != null && c.getRarity().ordinal() <= ownedRarity.ordinal();
-                });
-            }
+        if (excludedFamilies != null && !excludedFamilies.isEmpty()) {
+            pool.removeIf(c -> excludedFamilies.contains(c.getFamilyId()));
         }
+        removeUnavailableForPlayer(pool, player);
         List<Card> result = new ArrayList<>();
 
         boolean weighted = (plugin == null || plugin.getRoundsConfig() == null) || plugin.getRoundsConfig().isWeightedRarity();
@@ -618,7 +605,39 @@ public class CardRegistry {
         return result;
     }
 
+    private void removeUnavailableForPlayer(List<Card> pool, org.bukkit.entity.Player player) {
+        if (player == null || plugin == null || plugin.getPlayerDataManager() == null) return;
+        com.rounds.player.PlayerData data = plugin.getPlayerDataManager().getData(player.getUniqueId());
+        if (data == null) return;
+        Map<Integer, Rarity> highestOwned = new HashMap<>();
+        for (int ownedId : data.getOwnedCards()) {
+            Card owned = getCard(ownedId);
+            if (owned != null) {
+                highestOwned.merge(owned.getFamilyId(), owned.getRarity(),
+                        (r1, r2) -> r1.ordinal() >= r2.ordinal() ? r1 : r2);
+            }
+        }
+        pool.removeIf(c -> {
+            Rarity ownedRarity = highestOwned.get(c.getFamilyId());
+            if (ownedRarity == null) return false;
+            // Stackable families may be offered again at the same rarity
+            // (another Phoenix charge or numeric effect), but never at a
+            // lower rarity than the one the player already owns.
+            if (CardStacking.isStackable(c)) {
+                return c.getRarity().ordinal() < ownedRarity.ordinal();
+            }
+            // Unique mechanics are hidden once the player owns the same
+            // or a higher rarity.
+            return c.getRarity().ordinal() <= ownedRarity.ordinal();
+        });
+    }
+
     public List<Card> getRandomCardsByRarity(Rarity rarity, int count, Integer excludeId) {
+        return getRandomCardsByRarity(rarity, count, excludeId, null);
+    }
+
+    public List<Card> getRandomCardsByRarity(Rarity rarity, int count, Integer excludeId,
+                                             org.bukkit.entity.Player player) {
         List<Card> pool = new ArrayList<>();
         int excludeFamily = (excludeId != null && getCard(excludeId) != null)
                 ? getCard(excludeId).getFamilyId() : Integer.MIN_VALUE;
@@ -627,6 +646,7 @@ public class CardRegistry {
             if (c.getFamilyId() == excludeFamily) continue;
             pool.add(c);
         }
+        removeUnavailableForPlayer(pool, player);
         Collections.shuffle(pool, random);
 
         List<Card> result = new ArrayList<>();

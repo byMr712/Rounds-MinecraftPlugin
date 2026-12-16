@@ -568,9 +568,17 @@ public class CardDisplayManager implements Listener {
 
         void rotateCarousel() {
             if (cards.isEmpty()) return;
+            java.util.Set<Integer> visibleFamilies = new java.util.HashSet<>();
+            for (Card card : cards) visibleFamilies.add(card.getFamilyId());
+            List<Card> freshPool = plugin.getCardManager().getRegistry()
+                    .getRandomCards(1, player, visibleFamilies);
+            if (freshPool.isEmpty()) {
+                freshPool = plugin.getCardManager().getRegistry().getRandomCards(1, player);
+            }
+            if (freshPool.isEmpty()) return;
+            Card fresh = freshPool.get(0);
             List<Card> current = cards;
             List<Card> next = new ArrayList<>(current.subList(1, current.size()));
-            Card fresh = plugin.getCardManager().getRegistry().getRandomCards(1, player).get(0);
             next.add(fresh);
             cards = next;
             plugin.getCardManager().replacePendingCards(playerId, cards);

@@ -319,9 +319,9 @@ public class CardManager {
 
             List<Card> granted;
             if (key.equals("card-bonus")) {
-                granted = registry.getRandomCardsByRarity(CardRegistry.Rarity.COMMON, count, null);
+                granted = registry.getRandomCardsByRarity(CardRegistry.Rarity.COMMON, count, null, player);
             } else if (key.equals("random-legendary")) {
-                granted = registry.getRandomCardsByRarity(CardRegistry.Rarity.LEGENDARY, count, source.getId());
+                granted = registry.getRandomCardsByRarity(CardRegistry.Rarity.LEGENDARY, count, source.getId(), player);
             } else {
                 continue;
             }

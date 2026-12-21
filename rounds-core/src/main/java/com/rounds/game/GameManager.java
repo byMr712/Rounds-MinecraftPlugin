@@ -50,6 +50,7 @@ import org.bukkit.event.player.PlayerRespawnEvent;
 import org.bukkit.event.player.PlayerTeleportEvent;
 import org.bukkit.inventory.EquipmentSlot;
 import org.bukkit.inventory.ItemStack;
+import org.bukkit.potion.PotionEffect;
 import org.bukkit.potion.PotionEffectType;
 import org.bukkit.scheduler.BukkitRunnable;
 import org.bukkit.scoreboard.*;
@@ -1387,6 +1388,7 @@ public class GameManager implements Listener {
                 }, 200L);
             }
         }
+        applyNightVisionToAll();
         clearAllSpectatorGlow();
         updateSpectatorGlow();
         musicTick = 0;
@@ -1615,6 +1617,7 @@ public class GameManager implements Listener {
         losingTeams.clear();
         saveState();
         cleanupRoundCombatState();
+        applyNightVisionToAll();
         for (Player p : Bukkit.getOnlinePlayers()) {
             p.setVelocity(new org.bukkit.util.Vector(0, 0, 0));
         }
@@ -1767,6 +1770,7 @@ public class GameManager implements Listener {
         losingTeams.clear();
         saveState();
         cleanupRoundCombatState();
+        applyNightVisionToAll();
         for (Player p : Bukkit.getOnlinePlayers()) {
             p.setVelocity(new org.bukkit.util.Vector(0, 0, 0));
         }
@@ -1844,6 +1848,7 @@ public class GameManager implements Listener {
         com.rounds.hud.HudEngineCustomRealisation.hideAll();
         com.rounds.hud.HudEngineCustomRealisation.refresh();
         cleanupRoundCombatState();
+        removeAllPotionEffectsFromAll();
 
         if (com.rounds.debug.DebugSession.active) {
             com.rounds.debug.DebugLog.log("GAME", "MATCH END winner=" + (winner == null ? "NONE" : winner.name()));
@@ -2037,10 +2042,46 @@ public class GameManager implements Listener {
         }
     }
 
-    public void clearCardEffects(Player player) {
-        for (PotionEffectType type : PotionEffectType.values()) {
-            player.removePotionEffect(type);
+    /**
+     * Gives a player permanent Night Vision with hidden particles. Applied at the start
+     * of every round and kept until the current game ends.
+     */
+    public void applyNightVision(Player player) {
+        if (player == null || !player.isOnline()) return;
+        player.addPotionEffect(new PotionEffect(
+                PotionEffectType.NIGHT_VISION,
+                PotionEffect.INFINITE_DURATION,
+                0,
+                false,
+                false,
+                true
+        ), true);
+    }
+
+    public void applyNightVisionToAll() {
+        for (Player p : plugin.getServer().getOnlinePlayers()) {
+            applyNightVision(p);
         }
+    }
+
+    public void removeAllPotionEffects(Player player) {
+        if (player == null) return;
+        for (PotionEffectType type : PotionEffectType.values()) {
+            if (type != null) player.removePotionEffect(type);
+        }
+        for (PotionEffect effect : new ArrayList<>(player.getActivePotionEffects())) {
+            player.removePotionEffect(effect.getType());
+        }
+    }
+
+    public void removeAllPotionEffectsFromAll() {
+        for (Player p : plugin.getServer().getOnlinePlayers()) {
+            removeAllPotionEffects(p);
+        }
+    }
+
+    public void clearCardEffects(Player player) {
+        removeAllPotionEffects(player);
         PlayerDataManager.syncPlayerScale(player, null);
     }
 
@@ -2892,6 +2933,7 @@ public class GameManager implements Listener {
         removeAllPhantoms();
         restoreGameRules();
         cleanupRoundCombatState();
+        removeAllPotionEffectsFromAll();
     }
 
     @SuppressWarnings("unchecked")
@@ -2952,6 +2994,7 @@ public class GameManager implements Listener {
             plugin.getBotManager().despawnAll();
         }
         cleanupRoundCombatState();
+        removeAllPotionEffectsFromAll();
         restoreGameRules();
         removeDarkness();
         teamSpawns.clear();
@@ -3549,6 +3592,9 @@ public class GameManager implements Listener {
                 }
 
                 plugin.getPlayerDataManager().applySavedData(uuid, playerSaved);
+                if (state != GameState.WAITING && state != GameState.GAME_END) {
+                    applyNightVision(player);
+                }
                 if (state == GameState.CARDS) {
                     plugin.getCardManager().restorePendingPick(uuid, playerSaved.pendingCardIds);
                 } else {

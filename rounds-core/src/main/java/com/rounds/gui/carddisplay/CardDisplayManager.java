@@ -470,6 +470,10 @@ public class CardDisplayManager implements Listener {
                 display.setTransformation(CARD_TRANSFORMATION);
                 display.setBillboard(Display.Billboard.FIXED);
                 display.setViewRange(0.6f);
+                // Force full block/sky light on the display entity. This makes the card
+                // texture render fully lit even with shaderpacks (Iris/OptiFine) and does
+                // not touch client gamma or packets, so anti-cheat render checks stay clean.
+                display.setBrightness(new Display.Brightness(15, 15));
                 display.setGlowing(true);
                 display.setGlowColorOverride(rarityColor(card.getRarity()));
                 display.setSeeThrough(true);
@@ -486,6 +490,7 @@ public class CardDisplayManager implements Listener {
                 starDisplay.setTransformation(CARD_TRANSFORMATION);
                 starDisplay.setBillboard(Display.Billboard.FIXED);
                 starDisplay.setViewRange(0.6f);
+                starDisplay.setBrightness(new Display.Brightness(15, 15));
                 starDisplay.setSeeThrough(true);
                 starDisplay.setShadowed(true);
                 starDisplay.setBackgroundColor(Color.fromARGB(0, 0, 0, 0));

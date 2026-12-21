@@ -388,6 +388,15 @@ public class PlayerDataManager implements Listener {
         Player player = event.getPlayer();
         UUID uuid = player.getUniqueId();
         com.rounds.stats.MatchStatsManager.registerParticipant(uuid, player.getName());
+        GameManager nightVisionManager = plugin.getGameManager();
+        if (nightVisionManager != null) {
+            if (nightVisionManager.isGameStarted()
+                    && nightVisionManager.getState() != GameManager.GameState.GAME_END) {
+                nightVisionManager.applyNightVision(player);
+            } else {
+                nightVisionManager.removeAllPotionEffects(player);
+            }
+        }
 
         try {
             boolean isCurrentGameActive = plugin.getGameManager().isGameStarted();
@@ -599,6 +608,7 @@ public class PlayerDataManager implements Listener {
     public void onQuit(PlayerQuitEvent event) {
         Player player = event.getPlayer();
         UUID uuid = player.getUniqueId();
+        plugin.getGameManager().removeAllPotionEffects(player);
         PlayerData data = cache.get(uuid);
         if (data != null && activePlayers.contains(uuid) && plugin.getGameManager().isGameStarted()) {
             saveToPDC(player, data);

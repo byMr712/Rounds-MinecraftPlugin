@@ -674,9 +674,13 @@ public class FakeBot {
         }
         BlockListener bl = (manager != null && manager.getPlugin() != null) ? manager.getPlugin().getBlockListener() : null;
 
-        // Tick and expire active potion effects for FakeBot (once per second / 20 ticks)
+        // Tick and expire active potion effects for FakeBot (once per second / 20 ticks).
+        // Permanent effects (duration -1, e.g. round Night Vision) must not be expired here.
         if (p.getTicksLived() % 20 == 0 && !p.getActivePotionEffects().isEmpty()) {
             for (org.bukkit.potion.PotionEffect eff : new java.util.ArrayList<>(p.getActivePotionEffects())) {
+                if (eff.getDuration() < 0 || eff.getDuration() == org.bukkit.potion.PotionEffect.INFINITE_DURATION) {
+                    continue;
+                }
                 p.removePotionEffect(eff.getType());
                 if (eff.getDuration() > 20) {
                     p.addPotionEffect(new org.bukkit.potion.PotionEffect(eff.getType(), eff.getDuration() - 20, eff.getAmplifier(), eff.isAmbient(), eff.hasParticles(), eff.hasIcon()), true);

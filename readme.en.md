@@ -621,7 +621,7 @@ The `freeplay.enabled` setting in `config.yml` or the `/rdebug freeplay on|off` 
 | `/rdebug stop` | | Stop match |
 | `/rdebug rounds <n>` | `<number>` | Set required wins for match victory |
 | `/rdebug givegun` | | Receive weapon |
-| `/rdebug wheel <on\|off>` | `on/off` | Toggle draft card auto-rotation |
+| `/rdebug wheel [on\|off]` | `on/off` | Toggle draft card auto-rotation; without arguments flips the current value and announces the result in chat |
 | `/rdebug bossbar <on\|off>` | `on/off` | Toggle match boss bar |
 | `/rdebug bot` | | Spawn, configure, and despawn practice bots |
 | `/rbot` | | Complete bot management suite (`spawn`, `despawn`, `list`, `level`, `strategy`, etc.) |
@@ -647,7 +647,7 @@ The `freeplay.enabled` setting in `config.yml` or the `/rdebug freeplay on|off` 
 | `/rdebug cards` | | Open test card draft menu (5 cards) |
 | `/rdebug cards reload` | | Reload all cards from `cards/original` and `cards/custom` |
 | `/rdebug cards add <player> <name\|id> [rarity]` | `<player> <card> [rarity]` | Grant card to player (with dynamic rarity or random if omitted) |
-| `/rdebug wheel <on\|off>` | `on/off` | Toggle card draft wheel auto-rotation every 6s |
+| `/rdebug wheel [on\|off]` | `on/off` | Toggle card draft wheel auto-rotation every 6s; without arguments flips the current value and announces the result in chat |
 | `/rdebug givegun [player\|@a]` | `[player\|@a]` | Give gun to self, player, or all players |
 | `/rdebug tab <on\|off>` | `on/off` | Toggle built-in scoreboard |
 | `/rdebug tab name <title>` | `<text>` | Change built-in scoreboard title |

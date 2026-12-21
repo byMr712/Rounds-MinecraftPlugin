@@ -1563,11 +1563,15 @@ public class DebugCommands implements CommandExecutor, TabCompleter {
     }
 
     private void handleWheel(CommandSender sender, String[] args) {
+        GameManager gm = plugin.getGameManager();
         if (args.length < 2) {
-            sender.sendMessage(ChatColor.RED + Messages.get("debug.wheel-usage"));
+            boolean enabled = !gm.isWheelEnabled();
+            gm.setWheelEnabled(enabled);
+            Bukkit.broadcastMessage(ChatColor.GOLD + Messages.get(enabled
+                    ? "debug.wheel-mode-scroll"
+                    : "debug.wheel-mode-normal"));
             return;
         }
-        GameManager gm = plugin.getGameManager();
         switch (args[1].toLowerCase()) {
             case "on" -> {
                 gm.setWheelEnabled(true);

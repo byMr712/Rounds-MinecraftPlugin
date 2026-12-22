@@ -1,14 +1,6 @@
 """Build human movement-goal frames for goal-conditioned bot decisions.
 
-Instead of cloning a raw per-tick step, this labels what the human decided:
-hold position, advance, strafe or retreat. Cover runs are folded into RETREAT;
-the actual cover point is still chosen by the navmesh, which keeps collision
-and parkour safety in the procedural layer.
-
-Usage:
-  python tools/analysis/build_goal_dataset.py \
-      --root plugins/Rounds/record_players_gameplay_for_training_bots \
-      --out goal_frames.jsonl
+Labels what the human decided: HOLD, ADVANCE, STRAFE or RETREAT.
 """
 
 from __future__ import annotations
@@ -24,7 +16,6 @@ from build_behavior_dataset import STYLES, actor_style, after, clamp
 from telemetry_common import iter_events
 
 GOAL_FEATURES = [
-    "bias",
     "hp_ratio",
     "ammo_ratio",
     "enemy_distance",
@@ -64,8 +55,7 @@ def nearest_state(states: list[dict], ts: int, window_ms: int) -> dict | None:
     return best if best_delta <= window_ms else None
 
 
-def goal_label(state: dict, move: dict, observation: dict,
-               under_fire: bool) -> str | None:
+def goal_label(state: dict, move: dict, observation: dict, under_fire: bool) -> str | None:
     speed = float(move.get("speed") or 0.0)
     hp = float(state.get("hp") or 0.0) / max(1.0, float(state.get("max_hp") or 20.0))
     if speed < 0.6:
@@ -92,8 +82,7 @@ def goal_label(state: dict, move: dict, observation: dict,
     return "ADVANCE"
 
 
-def feature_vector(state: dict, observation: dict, style: str,
-                   under_fire: bool) -> list[float]:
+def feature_vector(state: dict, observation: dict, style: str, under_fire: bool) -> list[float]:
     hp = float(state.get("hp") or 0.0) / max(1.0, float(state.get("max_hp") or 20.0))
     max_ammo = float(state.get("max_ammo") or 0.0)
     ammo = float(state.get("ammo") or 0.0) / max_ammo if max_ammo > 0.0 else 1.0
@@ -106,7 +95,6 @@ def feature_vector(state: dict, observation: dict, style: str,
     edge = float(navmesh.get("distance_to_edge") or 0.0)
     style_key = (style or "").upper()
     values = [
-        1.0,
         clamp(hp, 0.0, 1.0),
         clamp(ammo, 0.0, 1.0),
         clamp(distance / 32.0, 0.0, 4.0),
@@ -181,7 +169,7 @@ def main() -> int:
                 is_bot = bool(observation.get("bot"))
                 style, confidence = actor_style(key, profiles.get(key), observation, actor_events)
                 record = {
-                    "schema": 1,
+                    "schema": 2,
                     "game": key[0],
                     "round": key[1],
                     "actor": key[2],
@@ -192,11 +180,6 @@ def main() -> int:
                     "style_confidence": confidence,
                     "features": feature_vector(state, observation, style, under_fire),
                     "label": label,
-                    "meta": {
-                        "speed": move.get("speed"),
-                        "enemy_distance": (observation.get("enemies") or [{}])[0].get("distance"),
-                        "under_fire": under_fire,
-                    },
                 }
                 handle.write(json.dumps(record, ensure_ascii=False) + "\n")
                 frames += 1

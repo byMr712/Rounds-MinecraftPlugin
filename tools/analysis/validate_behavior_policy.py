@@ -1,44 +1,62 @@
-"""Validate a behavior_policy.json before copying it to a server.
-
-Usage:
-  python tools/analysis/validate_behavior_policy.py --policy behavior/behavior_policy.json
-"""
+"""Validate a version-2 MLP behavior_policy.json before deploying it to a server."""
 
 from __future__ import annotations
 
 import argparse
 import json
+import math
 import sys
 from pathlib import Path
 
-FEATURES = [
-    "bias", "distance", "yaw_error", "pitch_error", "target_angular_speed",
-    "target_moving", "on_ground", "is_bot", "skill_factor",
-    "current_angular_speed", "target_health_ratio",
-    "style_aggressive_flanker", "style_tactical_sniper",
-    "style_defensive_turtle", "style_erratic_brawler", "abs_yaw_error",
-]
-
-MOVEMENT_FEATURES = [
-    "bias", "hp_ratio", "ammo_ratio", "enemy_distance", "on_ground",
-    "shield_active", "reloading", "inside_zone", "edge_distance",
-    "prev_forward", "prev_right", "style_aggressive_flanker",
-    "style_tactical_sniper", "style_defensive_turtle", "style_erratic_brawler",
-]
-
-GOAL_FEATURES = [
-    "bias", "hp_ratio", "ammo_ratio", "enemy_distance", "under_fire",
-    "on_ground", "shield_active", "reloading", "inside_zone", "edge_distance",
-    "cover_nodes_8m", "nearest_cover_m", "style_aggressive_flanker",
-    "style_tactical_sniper", "style_defensive_turtle", "style_erratic_brawler",
-]
+from build_behavior_dataset import AIM_FEATURES
+from build_goal_dataset import GOAL_FEATURES
+from build_movement_dataset import MOVEMENT_FEATURES
 
 
-def check_weights(errors: list[str], label: str, values, expected: int) -> None:
-    if not isinstance(values, list):
-        errors.append(f"{label}: expected a list")
-    elif len(values) != expected:
-        errors.append(f"{label}: expected {expected} weights, got {len(values)}")
+def check_network(errors: list[str], label: str, net, in_dim: int, out_dim: int) -> None:
+    if not isinstance(net, dict):
+        errors.append(f"{label}: missing network object")
+        return
+    if net.get("in_dim") != in_dim or net.get("out_dim") != out_dim:
+        errors.append(f"{label}: expected dims ({in_dim}->{out_dim}), got ({net.get('in_dim')}->{net.get('out_dim')})")
+    layers = net.get("layers")
+    if not isinstance(layers, list) or not layers:
+        errors.append(f"{label}: missing layers")
+        return
+    prev = in_dim
+    for idx, layer in enumerate(layers):
+        w = layer.get("w")
+        b = layer.get("b")
+        if not isinstance(w, list) or not isinstance(b, list) or len(w) != len(b):
+            errors.append(f"{label}.layers[{idx}]: invalid w/b shapes")
+            return
+        for row in w:
+            if not isinstance(row, list) or len(row) != prev:
+                errors.append(f"{label}.layers[{idx}]: row width expected {prev}")
+                return
+            if any(not math.isfinite(float(v)) for v in row):
+                errors.append(f"{label}.layers[{idx}]: non-finite weight")
+                return
+        if any(not math.isfinite(float(v)) for v in b):
+            errors.append(f"{label}.layers[{idx}]: non-finite bias")
+            return
+        prev = len(b)
+    if prev != out_dim:
+        errors.append(f"{label}: final layer width {prev} != {out_dim}")
+
+
+def check_norm(errors: list[str], label: str, norm, expected: int) -> None:
+    if not isinstance(norm, dict):
+        errors.append(f"{label}: missing normalization")
+        return
+    mean = norm.get("mean")
+    std = norm.get("std")
+    if not isinstance(mean, list) or len(mean) != expected:
+        errors.append(f"{label}.mean: expected {expected}")
+    if not isinstance(std, list) or len(std) != expected:
+        errors.append(f"{label}.std: expected {expected}")
+    elif any(float(v) <= 0.0 or not math.isfinite(float(v)) for v in std):
+        errors.append(f"{label}.std: contains invalid values")
 
 
 def main() -> int:
@@ -54,79 +72,36 @@ def main() -> int:
         return 2
 
     errors: list[str] = []
-    if policy.get("version") != 1:
-        errors.append(f"unsupported version: {policy.get('version')}")
-    if policy.get("feature_names") != FEATURES:
-        errors.append("feature_names do not match LearnedBehavior.FEATURES")
-    normalization = policy.get("normalization") or {}
-    mean = normalization.get("mean")
-    std = normalization.get("std")
-    check_weights(errors, "normalization.mean", mean, len(FEATURES))
-    check_weights(errors, "normalization.std", std, len(FEATURES))
-    if isinstance(std, list):
-        try:
-            if any(float(v) <= 0.0 for v in std):
-                errors.append("normalization.std contains zero or negative values")
-        except (TypeError, ValueError):
-            errors.append("normalization.std contains non-numeric values")
+    if policy.get("version") != 2:
+        errors.append(f"expected policy version 2, got {policy.get('version')}")
 
-    def check_model(label: str, model) -> None:
-        if not isinstance(model, dict):
-            errors.append(f"{label}: missing model")
-            return
-        aim = model.get("aim") or {}
-        check_weights(errors, f"{label}.aim.yaw_weights", aim.get("yaw_weights"), len(FEATURES))
-        check_weights(errors, f"{label}.aim.pitch_weights", aim.get("pitch_weights"), len(FEATURES))
-        if str(aim.get("distribution") or "").lower() == "gaussian":
-            for key in ("yaw_std", "pitch_std"):
-                try:
-                    if float(aim.get(key) or 0.0) < 0.0:
-                        errors.append(f"{label}.aim.{key}: must be non-negative")
-                except (TypeError, ValueError):
-                    errors.append(f"{label}.aim.{key}: non-numeric")
+    aim = policy.get("aim")
+    if not isinstance(aim, dict):
+        errors.append("aim: missing section")
+    else:
+        if aim.get("features") != AIM_FEATURES:
+            errors.append("aim.features mismatch")
+        check_norm(errors, "aim.normalization", aim.get("normalization"), len(AIM_FEATURES))
+        check_network(errors, "aim.network", aim.get("network"), len(AIM_FEATURES), 2)
+        shoot = aim.get("shoot") or {}
+        if shoot.get("network") is not None:
+            check_network(errors, "aim.shoot.network", shoot.get("network"), len(AIM_FEATURES), 1)
 
-    check_model("global", policy.get("global"))
-    styles = policy.get("styles") or {}
-    for name, model in styles.items():
-        check_model(f"styles.{name}", model)
-
-    movement = policy.get("movement") or {}
-    if movement:
+    movement = policy.get("movement")
+    if movement is not None:
         if movement.get("features") != MOVEMENT_FEATURES:
-            errors.append("movement.features do not match LearnedBehavior.MOVEMENT_FEATURES")
-        normalization = movement.get("normalization") or {}
-        check_weights(errors, "movement.normalization.mean", normalization.get("mean"), len(MOVEMENT_FEATURES))
-        check_weights(errors, "movement.normalization.std", normalization.get("std"), len(MOVEMENT_FEATURES))
+            errors.append("movement.features mismatch")
+        check_norm(errors, "movement.normalization", movement.get("normalization"), len(MOVEMENT_FEATURES))
+        check_network(errors, "movement.network", movement.get("network"), len(MOVEMENT_FEATURES), 2)
+        if movement.get("jump_network") is not None:
+            check_network(errors, "movement.jump_network", movement.get("jump_network"), len(MOVEMENT_FEATURES), 1)
 
-        def check_movement_weights(label: str, weights) -> None:
-            if not isinstance(weights, dict):
-                errors.append(f"{label}: missing weights")
-                return
-            check_weights(errors, f"{label}.forward_weights", weights.get("forward_weights"), len(MOVEMENT_FEATURES))
-            check_weights(errors, f"{label}.right_weights", weights.get("right_weights"), len(MOVEMENT_FEATURES))
-            jump = weights.get("jump_weights")
-            if jump not in ([], None):
-                check_weights(errors, f"{label}.jump_weights", jump, len(MOVEMENT_FEATURES))
-
-        check_movement_weights("movement.global", movement.get("global"))
-        for name, weights in (movement.get("styles") or {}).items():
-            check_movement_weights(f"movement.styles.{name}", weights)
-
-    goals = policy.get("goals") or {}
-    if goals:
+    goals = policy.get("goals")
+    if goals is not None:
         if goals.get("features") != GOAL_FEATURES:
-            errors.append("goals.features do not match LearnedBehavior.GOAL_FEATURES")
-        normalization = goals.get("normalization") or {}
-        check_weights(errors, "goals.normalization.mean", normalization.get("mean"), len(GOAL_FEATURES))
-        check_weights(errors, "goals.normalization.std", normalization.get("std"), len(GOAL_FEATURES))
-        check_weights(errors, "goals.hold_weights", goals.get("hold_weights"), len(GOAL_FEATURES))
-        check_weights(errors, "goals.retreat_weights", goals.get("retreat_weights"), len(GOAL_FEATURES))
-        for key in ("hold_threshold", "retreat_threshold"):
-            try:
-                if not 0.0 <= float(goals.get(key) or 0.0) <= 1.0:
-                    errors.append(f"goals.{key}: must be within 0..1")
-            except (TypeError, ValueError):
-                errors.append(f"goals.{key}: non-numeric")
+            errors.append("goals.features mismatch")
+        check_norm(errors, "goals.normalization", goals.get("normalization"), len(GOAL_FEATURES))
+        check_network(errors, "goals.network", goals.get("network"), len(GOAL_FEATURES), 2)
 
     human_samples = int(policy.get("human_samples") or 0)
     if not policy.get("human_data") and not args.allow_bots_only:
@@ -136,24 +111,17 @@ def main() -> int:
 
     if errors:
         print("INVALID policy:")
-        for error in errors:
-            print(f"  - {error}")
+        for e in errors:
+            print(f"  - {e}")
         return 1
-    print(f"OK: {args.policy}")
-    goals_status = "none"
-    if goals:
-        goals_status = "gated"
-        if goals.get("active"):
-            modes = []
-            if goals.get("hold_active"):
-                modes.append("hold")
-            if goals.get("retreat_active"):
-                modes.append("retreat")
-            goals_status = "+".join(modes) or "gated"
+
+    print(f"OK: {args.policy} (v2 MLP)")
     print(f"human_data={bool(policy.get('human_data'))} human_samples={human_samples} "
-          f"bot_samples={policy.get('bot_samples')} styles={len(styles)} "
+          f"bot_samples={policy.get('bot_samples')} "
+          f"shoot_active={bool((aim or {}).get('shoot', {}).get('active'))} "
           f"movement={'none' if not movement else ('active' if movement.get('active') else 'gated')} "
-          f"goals={goals_status}")
+          f"jump_active={bool((movement or {}).get('jump_active'))} "
+          f"goals={'none' if not goals else ('active' if goals.get('active') else 'gated')}")
     return 0
 
 

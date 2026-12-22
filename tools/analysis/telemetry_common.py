@@ -47,12 +47,13 @@ def iter_jsonl(path: Path) -> Iterator[dict]:
                 if isinstance(value, dict):
                     yield value
     except (EOFError, OSError) as exc:
-        # A live recording keeps its gzip members open. Reading it before the
-        # writer closes is useful for a quick check, so keep every complete line
-        # and stop at the incomplete tail instead of failing the whole report.
-        if "end-of-stream" not in str(exc) and "Compressed file ended" not in str(exc):
+        # A live recording keeps its gzip members open or may have a corrupt tail
+        # member after a server crash; keep every complete line read so far.
+        msg = str(exc)
+        if ("end-of-stream" not in msg and "Compressed file ended" not in msg
+                and "Not a gzipped file" not in msg):
             raise
-        print(f"warning: {path}: incomplete gzip tail (recording still open)", file=sys.stderr)
+        print(f"warning: {path}: skipped bad/incomplete gzip tail ({exc})", file=sys.stderr)
 
 
 def expand_frame(event: dict) -> Iterator[dict]:

@@ -1,14 +1,7 @@
-"""Build human movement frames for offline movement cloning.
+"""Build tactical movement frames for offline movement & jump cloning.
 
-The aim dataset only keeps frames where a target is under the crosshair, so it
-misses most walking, cover runs and jumps. This builder keeps every human
-observation and aligns it with the displacement that followed, plus the jump
-event raised on the same tick. Input is raw telemetry, output is JSON Lines.
-
-Usage:
-  python tools/analysis/build_movement_dataset.py \
-      --root plugins/Rounds/record_players_gameplay_for_training_bots \
-      --out movement_frames.jsonl
+Adds relative enemy angle (cos/sin) and recent-damage signal so the model
+learns *why* players strafe, push, back up and jump instead of copying momentum.
 """
 
 from __future__ import annotations
@@ -24,10 +17,12 @@ from build_behavior_dataset import STYLES, actor_style, after, clamp
 from telemetry_common import iter_events
 
 MOVEMENT_FEATURES = [
-    "bias",
     "hp_ratio",
     "ammo_ratio",
     "enemy_distance",
+    "enemy_cos",
+    "enemy_sin",
+    "under_fire",
     "on_ground",
     "shield_active",
     "reloading",
@@ -54,22 +49,27 @@ def nearest_value(items: list[dict], ts: int, window_ms: int) -> dict | None:
     return best if best_delta <= window_ms else None
 
 
-def feature_vector(state: dict, observation: dict, style: str,
+def feature_vector(state: dict, observation: dict, style: str, under_fire: bool,
                    prev_forward: float = 0.0, prev_right: float = 0.0) -> list[float]:
     hp = float(state.get("hp") or 0.0) / max(1.0, float(state.get("max_hp") or 20.0))
     max_ammo = float(state.get("max_ammo") or 0.0)
     ammo = float(state.get("ammo") or 0.0) / max_ammo if max_ammo > 0.0 else 1.0
     enemies = observation.get("enemies") or []
     distance = float(enemies[0].get("distance") or 0.0) if enemies else 0.0
+    rel_yaw_rad = math.radians(float(enemies[0].get("relative_yaw") or 0.0)) if enemies else 0.0
+    enemy_cos = math.cos(rel_yaw_rad) if enemies else 0.0
+    enemy_sin = math.sin(rel_yaw_rad) if enemies else 0.0
     terrain = ((observation.get("world_context") or {}).get("terrain") or {})
     navmesh = observation.get("navmesh") or {}
     edge = float(navmesh.get("distance_to_edge") or 0.0)
     style_key = (style or "").upper()
     values = [
-        1.0,
         clamp(hp, 0.0, 1.0),
         clamp(ammo, 0.0, 1.0),
         clamp(distance / 32.0, 0.0, 4.0),
+        enemy_cos,
+        enemy_sin,
+        1.0 if under_fire else 0.0,
         1.0 if state.get("on_ground") else 0.0,
         1.0 if state.get("shield_active") else 0.0,
         1.0 if state.get("reloading") else 0.0,
@@ -121,8 +121,7 @@ def main() -> int:
         grouped[key].append(event)
 
     args.out.parent.mkdir(parents=True, exist_ok=True)
-    frames = human_frames = bot_frames = skipped = 0
-    jump_frames = 0
+    frames = human_frames = bot_frames = skipped = jump_frames = 0
     style_counts: dict[str, int] = defaultdict(int)
     with args.out.open("w", encoding="utf-8") as handle:
         for key, actor_events in grouped.items():
@@ -134,10 +133,12 @@ def main() -> int:
             pads = [e for e in actor_events if e.get("type") == "jump_pad"]
             if not observations or not moves:
                 continue
+            state_by_tick = {int(e.get("tick") or 0): e for e in states}
             prev_forward = prev_right = 0.0
             for observation in observations:
+                tick = int(observation.get("tick") or 0)
                 ts = int(observation.get("ts_ms") or 0)
-                state = nearest_value(states, ts, args.window_ms)
+                state = state_by_tick.get(tick) or nearest_value(states, ts, args.window_ms)
                 move = after(moves, ts, args.window_ms)
                 if state is None or move is None:
                     skipped += 1
@@ -151,29 +152,29 @@ def main() -> int:
                 right = clamp((dx * rx + dz * rz) * 20.0 / 5.0, -1.0, 1.0)
                 jump = jump_after(jumps, pads, ts, args.window_ms)
 
+                prev_state = state_by_tick.get(tick - 20)
+                under_fire = False
+                if prev_state is not None:
+                    drop = float(prev_state.get("hp") or 0.0) - float(state.get("hp") or 0.0)
+                    under_fire = drop > 0.01
+
                 is_bot = bool(observation.get("bot"))
                 style, confidence = actor_style(key, profiles.get(key), observation, actor_events)
                 record = {
-                    "schema": 1,
+                    "schema": 2,
                     "game": key[0],
                     "round": key[1],
                     "actor": key[2],
                     "bot": is_bot,
-                    "tick": int(observation.get("tick") or 0),
+                    "tick": tick,
                     "ts_ms": ts,
                     "style": style,
                     "style_confidence": confidence,
-                    "features": feature_vector(state, observation, style, prev_forward, prev_right),
+                    "features": feature_vector(state, observation, style, under_fire, prev_forward, prev_right),
                     "labels": {
-                        "move_forward": forward,
-                        "move_right": right,
+                        "move_forward": round(forward, 4),
+                        "move_right": round(right, 4),
                         "jump": jump,
-                    },
-                    "meta": {
-                        "speed": move.get("speed"),
-                        "sprinting": state.get("sprinting"),
-                        "sneaking": state.get("sneaking"),
-                        "hp_ratio": state.get("hp"),
                     },
                 }
                 prev_forward, prev_right = forward, right

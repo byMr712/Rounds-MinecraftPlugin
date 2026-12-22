@@ -1,7 +1,6 @@
 package com.rounds.bot;
 
 import com.google.gson.JsonArray;
-import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.rounds.RoundsPlugin;
@@ -12,45 +11,49 @@ import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
-import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ThreadLocalRandom;
 
 /**
- * Optional runtime for the offline behavior-cloning model.
+ * Runtime for the offline v2 behavior-cloning MLP policy.
  *
- * <p>The plugin never trains inside a server tick. Python trains a small linear
- * policy on human telemetry and exports {@code behavior_policy.json}; this class
- * only evaluates a handful of dot products and always falls back to the
- * hand-written {@link BotAI}/ {@link FakeBot} heuristics when the policy is
- * missing, disabled or has no human samples.</p>
+ * <p>Never trains inside a server tick. Python trains compact 2-layer tanh MLPs
+ * on real human telemetry and exports {@code behavior_policy.json} (version 2);
+ * this class only evaluates tiny forward passes and falls back cleanly to
+ * hand-written {@link BotAI}/{@link FakeBot} heuristics whenever the policy is
+ * missing, legacy, disabled, or lacks human samples.</p>
  */
 public final class LearnedBehavior {
 
-    public static final String[] FEATURES = {
-            "bias",
+    public static final int SUPPORTED_VERSION = 2;
+
+    public static final String[] AIM_FEATURES = {
             "distance",
             "yaw_error",
             "pitch_error",
+            "prev_yaw_error",
+            "prev_pitch_error",
+            "prev_yaw_step",
+            "prev_pitch_step",
+            "abs_yaw_error",
+            "abs_pitch_error",
             "target_angular_speed",
             "target_moving",
             "on_ground",
-            "is_bot",
-            "skill_factor",
-            "current_angular_speed",
+            "reloading",
             "target_health_ratio",
             "style_aggressive_flanker",
             "style_tactical_sniper",
             "style_defensive_turtle",
-            "style_erratic_brawler",
-            "abs_yaw_error"
+            "style_erratic_brawler"
     };
 
     public static final String[] MOVEMENT_FEATURES = {
-            "bias",
             "hp_ratio",
             "ammo_ratio",
             "enemy_distance",
+            "enemy_cos",
+            "enemy_sin",
+            "under_fire",
             "on_ground",
             "shield_active",
             "reloading",
@@ -63,10 +66,8 @@ public final class LearnedBehavior {
             "style_defensive_turtle",
             "style_erratic_brawler"
     };
-    private static final int MOVEMENT_FEATURE_COUNT = MOVEMENT_FEATURES.length;
 
     public static final String[] GOAL_FEATURES = {
-            "bias",
             "hp_ratio",
             "ammo_ratio",
             "enemy_distance",
@@ -83,63 +84,40 @@ public final class LearnedBehavior {
             "style_defensive_turtle",
             "style_erratic_brawler"
     };
-    private static final int GOAL_FEATURE_COUNT = GOAL_FEATURES.length;
 
     private static final String[] STYLES = {
             "AGGRESSIVE_FLANKER", "TACTICAL_SNIPER", "DEFENSIVE_TURTLE", "ERRATIC_BRAWLER"
     };
 
     private final RoundsPlugin plugin;
-    private final Map<String, Model> styles = new ConcurrentHashMap<>();
-    private volatile Model global;
+    private volatile AimModel aim;
     private volatile MovementModel movement;
     private volatile GoalModel goals;
-    private volatile boolean movementActive;
-    private volatile boolean jumpActive;
-    private volatile boolean enableMovement = true;
-    private volatile double movementBlend = 0.25;
-    private volatile boolean enableGoals = true;
+    private volatile int policyVersion;
     private volatile boolean enabled;
     private volatile boolean loaded;
     private volatile boolean humanData;
     private volatile boolean requireHumanData = true;
-    private volatile boolean applyShootProbability;
+    private volatile boolean applyShootProbability = true;
     private volatile boolean sampleAim = true;
-    private volatile double aimNoiseScale = 1.0;
-    private volatile int humanSamples;
-    private volatile int botSamples;
+    private volatile boolean enableMovement = true;
+    private volatile boolean enableGoals = true;
+    private volatile double aimNoiseScale = 0.25;
+    private volatile double movementBlend = 0.25;
     private volatile double blend = 0.35;
     private volatile double maxTurnDeg = 30.0;
-    private volatile double[] mean = new double[FEATURES.length];
-    private volatile double[] std = new double[FEATURES.length];
+    private volatile int humanSamples;
+    private volatile int botSamples;
     private volatile String modelPath = "behavior/behavior_policy.json";
     private volatile String lastError;
-    private volatile long loadedAtMs;
 
     public LearnedBehavior(RoundsPlugin plugin) {
         this.plugin = plugin;
         File dir = new File(plugin.getDataFolder(), "behavior");
         if (!dir.exists()) dir.mkdirs();
-        File readme = new File(dir, "README.txt");
-        if (!readme.exists()) {
-            try {
-                Files.writeString(readme.toPath(),
-                        "behavior_policy.json is extracted from the plugin on first start.\n"
-                                + "Replace it with a policy trained on your own server, or set\n"
-                                + "bots.learned-behavior.enabled: false in config.yml.\n"
-                                + "After replacing the file run /rbot policy reload.\n"
-                                + "The policy works even when gameplay recording is disabled.\n"
-                                + "The policy stays inactive until it contains real human samples.\n",
-                        StandardCharsets.UTF_8);
-            } catch (Throwable ignored) {
-            }
-        }
         reload();
     }
 
-    /**
-     * Reloads configuration and the model file. Safe to call on the server thread.
-     */
     public synchronized void reload() {
         FileConfiguration config = plugin.getConfig();
         enabled = config.getBoolean("bots.learned-behavior.enabled", true);
@@ -153,17 +131,17 @@ public final class LearnedBehavior {
         blend = clamp(config.getDouble("bots.learned-behavior.blend", 0.35), 0.0, 1.0);
         maxTurnDeg = clamp(config.getDouble("bots.learned-behavior.max-turn-deg", 30.0), 1.0, 90.0);
         modelPath = config.getString("bots.learned-behavior.file", "behavior/behavior_policy.json");
+
         loaded = false;
+        policyVersion = 0;
         humanData = false;
         humanSamples = 0;
         botSamples = 0;
-        global = null;
+        aim = null;
         movement = null;
         goals = null;
-        movementActive = false;
-        jumpActive = false;
-        styles.clear();
         lastError = null;
+
         if (!enabled || !config.getBoolean("bots.learned-behavior.auto-load", true)) return;
 
         File file = resolveFile(modelPath);
@@ -177,44 +155,35 @@ public final class LearnedBehavior {
         try {
             String json = Files.readString(file.toPath(), StandardCharsets.UTF_8);
             JsonObject root = JsonParser.parseString(json).getAsJsonObject();
-            JsonObject normalization = root.has("normalization")
-                    ? root.getAsJsonObject("normalization") : new JsonObject();
-            mean = readArray(normalization, "mean");
-            std = readArray(normalization, "std");
-            for (int i = 0; i < std.length; i++) {
-                if (!Double.isFinite(std[i]) || std[i] < 1e-6) std[i] = 1.0;
+            policyVersion = root.has("version") ? root.get("version").getAsInt() : 1;
+            if (policyVersion != SUPPORTED_VERSION) {
+                lastError = "unsupported policy version " + policyVersion
+                        + " (retrain with tools/analysis/retrain_behavior.py to generate v" + SUPPORTED_VERSION + ")";
+                return;
             }
             humanData = root.has("human_data") && root.get("human_data").getAsBoolean();
             humanSamples = root.has("human_samples") ? root.get("human_samples").getAsInt() : 0;
             botSamples = root.has("bot_samples") ? root.get("bot_samples").getAsInt() : 0;
-            if (root.has("global")) {
-                global = parseModel(root.getAsJsonObject("global"));
-            }
-            movement = parseMovement(root.getAsJsonObject("movement"));
-            movementActive = movement != null && movement.active && enableMovement;
-            jumpActive = movement != null && movement.jumpActive && enableMovement;
-            goals = parseGoals(root.getAsJsonObject("goals"));
-            styles.clear();
-            if (root.has("styles")) {
-                for (Map.Entry<String, JsonElement> entry : root.getAsJsonObject("styles").entrySet()) {
-                    if (entry.getValue().isJsonObject()) {
-                        styles.put(entry.getKey().toUpperCase(), parseModel(entry.getValue().getAsJsonObject()));
-                    }
-                }
-            }
-            loaded = global != null;
-            loadedAtMs = System.currentTimeMillis();
+
+            aim = parseAim(root.getAsJsonObject("aim"));
+            movement = parseMovement(root.has("movement") && root.get("movement").isJsonObject()
+                    ? root.getAsJsonObject("movement") : null);
+            goals = parseGoals(root.has("goals") && root.get("goals").isJsonObject()
+                    ? root.getAsJsonObject("goals") : null);
+            loaded = aim != null;
+            if (!loaded) lastError = "missing or invalid aim network";
         } catch (Throwable t) {
             lastError = t.getClass().getSimpleName() + ": " + t.getMessage();
             loaded = false;
-            global = null;
+            aim = null;
+            movement = null;
+            goals = null;
         }
     }
 
     private File resolveFile(String configured) {
         File file = new File(configured);
-        if (file.isAbsolute()) return file;
-        return new File(plugin.getDataFolder(), configured);
+        return file.isAbsolute() ? file : new File(plugin.getDataFolder(), configured);
     }
 
     private void extractBundledPolicy(File target) {
@@ -227,443 +196,339 @@ public final class LearnedBehavior {
         }
     }
 
-    public boolean isEnabled() {
-        return enabled;
-    }
-
-    public void setEnabled(boolean value) {
-        enabled = value;
-    }
-
-    public boolean isActive() {
-        return enabled && loaded && (!requireHumanData || humanData);
-    }
-
-    public boolean isLoaded() {
-        return loaded;
-    }
-
-    public double getBlend() {
-        return blend;
-    }
-
-    public void setBlend(double value) {
-        blend = clamp(value, 0.0, 1.0);
-    }
-
-    public double getMaxTurnDeg() {
-        return maxTurnDeg;
-    }
-
-    public boolean isApplyShootProbability() {
-        return applyShootProbability;
-    }
+    public boolean isEnabled() { return enabled; }
+    public void setEnabled(boolean value) { enabled = value; }
+    public boolean isLoaded() { return loaded; }
+    public boolean isActive() { return enabled && loaded && (!requireHumanData || humanData); }
+    public double getBlend() { return blend; }
+    public void setBlend(double value) { blend = clamp(value, 0.0, 1.0); }
+    public double getMaxTurnDeg() { return maxTurnDeg; }
+    public double getMovementBlend() { return movementBlend; }
+    public boolean isApplyShootProbability() { return applyShootProbability; }
 
     public boolean isShootProbabilityActive() {
-        if (!isActive() || !applyShootProbability) return false;
-        if (global != null && global.shootWeights != null && global.shootWeights.length > 0) return true;
-        for (Model model : styles.values()) {
-            if (model != null && model.shootWeights != null && model.shootWeights.length > 0) return true;
-        }
-        return false;
+        return isActive() && applyShootProbability && aim != null && aim.shootActive && aim.shootNet != null;
     }
+
+    public boolean hasMovement() {
+        return isActive() && enableMovement && movement != null && movement.active;
+    }
+
+    public boolean hasLearnedJump() {
+        return isActive() && enableMovement && movement != null && movement.jumpActive && movement.jumpNet != null;
+    }
+
+    public boolean hasGoals() {
+        return isActive() && enableGoals && goals != null && goals.active;
+    }
+
+    public boolean hasHoldGoal() { return hasGoals() && goals.holdActive; }
+    public boolean hasRetreatGoal() { return hasGoals() && goals.retreatActive; }
+    public double getGoalHoldThreshold() { return goals != null ? goals.holdThreshold : 0.55; }
+    public double getGoalRetreatThreshold() { return goals != null ? goals.retreatThreshold : 0.55; }
 
     public String status() {
         StringBuilder sb = new StringBuilder();
-        sb.append("model=").append(loaded ? "loaded" : "not-loaded")
+        sb.append("model=").append(loaded ? "loaded(v" + policyVersion + "-mlp)" : "not-loaded")
                 .append(" active=").append(isActive())
                 .append(" human_data=").append(humanData)
                 .append(" human_samples=").append(humanSamples)
                 .append(" bot_samples=").append(botSamples)
-                .append(" styles=").append(styles.size())
                 .append(String.format(" blend=%.2f", blend))
-                .append(" aim=").append(global == null ? "none"
-                        : (sampleAim && global.yawQuantiles.length >= 2 && global.pitchQuantiles.length >= 2
-                        ? "empirical" : "mean-only"))
+                .append(" aim=").append(aim == null ? "none"
+                        : (sampleAim && aim.residuals2d.length > 0 ? "mlp+2d-res" : "mlp-mean"))
                 .append(String.format(" noise=%.2fx", aimNoiseScale))
-                .append(" move=").append(movement == null ? "none"
-                        : (movementActive ? (jumpActive ? "learned" : "learned-nojump")
-                        : (jumpActive ? "gated-jump" : "gated")))
+                .append(" move=").append(movement == null ? "none" : (hasMovement() ? "mlp" : "gated"))
+                .append(" jump=").append(hasLearnedJump() ? "mlp" : "gated")
                 .append(String.format(" move-blend=%.2f", movementBlend))
                 .append(" goals=").append(goals == null || !enableGoals ? "none"
                         : (!goals.active ? "gated"
                         : (goals.holdActive && goals.retreatActive ? "hold+retreat"
-                        : (goals.holdActive ? "hold" : (goals.retreatActive ? "retreat" : "gated")))))
-                .append(" shoot=").append(isShootProbabilityActive() ? "learned" : "off");
+                        : (goals.holdActive ? "hold" : "retreat"))))
+                .append(" shoot=").append(isShootProbabilityActive() ? "mlp-cal" : "off");
         if (!loaded && lastError != null) sb.append(" error=").append(lastError);
         return sb.toString();
     }
 
-    /**
-     * Predicts a human-like rotation step for one tick.
-     *
-     * @return suggestion or null when no model is active
-     */
     public AimSuggestion suggestAim(double distance, double yawErrorDeg, double pitchErrorDeg,
+                                    double prevYawErrorDeg, double prevPitchErrorDeg,
+                                    double prevYawStepDeg, double prevPitchStepDeg,
                                     double targetAngularSpeedDeg, boolean targetMoving,
-                                    boolean onGround, double skillFactor, double currentAngularSpeedDeg,
+                                    boolean onGround, boolean reloading,
                                     double targetHealthRatio, String style) {
-        if (!isActive()) return null;
-        Model model = styles.getOrDefault(style != null ? style.toUpperCase() : "", global);
-        if (model == null) model = global;
-        if (model == null) return null;
-
-        double[] features = features(distance, yawErrorDeg, pitchErrorDeg, targetAngularSpeedDeg,
-                targetMoving, onGround, skillFactor, currentAngularSpeedDeg, targetHealthRatio, style);
-        double yaw = dot(model.yawWeights, normalize(features)) * 180.0;
-        double pitch = dot(model.pitchWeights, normalize(features)) * 90.0;
+        AimModel model = this.aim;
+        if (!isActive() || model == null) return null;
+        double[] x = normalize(buildAimFeatures(distance, yawErrorDeg, pitchErrorDeg,
+                prevYawErrorDeg, prevPitchErrorDeg, prevYawStepDeg, prevPitchStepDeg,
+                targetAngularSpeedDeg, targetMoving, onGround, reloading, targetHealthRatio, style),
+                model.mean, model.std);
+        double[] out = model.net.forward(x);
+        double yaw = out[0] * model.outputScaleDeg;
+        double pitch = out[1] * model.outputScaleDeg;
         if (!Double.isFinite(yaw) || !Double.isFinite(pitch)) return null;
 
-        if (sampleAim && model.yawQuantiles.length >= 2 && model.pitchQuantiles.length >= 2) {
-            // Sample from the human residual distribution. Heavy tails, small
-            // corrections and occasional flicks stay in the same proportions.
-            yaw += sampleQuantile(model.yawQuantiles) * 180.0 * aimNoiseScale;
-            pitch += sampleQuantile(model.pitchQuantiles) * 90.0 * aimNoiseScale;
+        if (sampleAim && model.residuals2d.length > 0 && aimNoiseScale > 0.0) {
+            double[] res = model.residuals2d[ThreadLocalRandom.current().nextInt(model.residuals2d.length)];
+            yaw += res[0] * model.outputScaleDeg * aimNoiseScale;
+            pitch += res[1] * model.outputScaleDeg * aimNoiseScale;
         }
-
         yaw = clamp(yaw, -maxTurnDeg, maxTurnDeg);
         pitch = clamp(pitch, -maxTurnDeg * 0.7, maxTurnDeg * 0.7);
         return new AimSuggestion(yaw, pitch);
     }
 
     public double shootProbability(double distance, double yawErrorDeg, double pitchErrorDeg,
+                                   double prevYawErrorDeg, double prevPitchErrorDeg,
+                                   double prevYawStepDeg, double prevPitchStepDeg,
                                    double targetAngularSpeedDeg, boolean targetMoving,
-                                   boolean onGround, double skillFactor, double currentAngularSpeedDeg,
+                                   boolean onGround, boolean reloading,
                                    double targetHealthRatio, String style) {
-        if (!isActive() || !applyShootProbability) return 0.0;
-        Model model = styles.getOrDefault(style != null ? style.toUpperCase() : "", global);
-        if (model == null || model.shootWeights == null) return 0.0;
-        double[] features = features(distance, yawErrorDeg, pitchErrorDeg, targetAngularSpeedDeg,
-                targetMoving, onGround, skillFactor, currentAngularSpeedDeg, targetHealthRatio, style);
-        double z = model.shootBias + dot(model.shootWeights, normalize(features));
-        return 1.0 / (1.0 + Math.exp(-Math.max(-30.0, Math.min(30.0, z))));
+        AimModel model = this.aim;
+        if (!isShootProbabilityActive() || model == null) return 0.5;
+        double[] x = normalize(buildAimFeatures(distance, yawErrorDeg, pitchErrorDeg,
+                prevYawErrorDeg, prevPitchErrorDeg, prevYawStepDeg, prevPitchStepDeg,
+                targetAngularSpeedDeg, targetMoving, onGround, reloading, targetHealthRatio, style),
+                model.mean, model.std);
+        double[] out = model.shootNet.forward(x);
+        return Double.isFinite(out[0]) ? sigmoid(out[0]) : 0.5;
     }
 
-    public double getMovementBlend() {
-        return movementBlend;
-    }
-
-    public boolean hasMovement() {
-        return isActive() && movementActive;
-    }
-
-    public boolean hasLearnedJump() {
-        return isActive() && jumpActive;
-    }
-
-    /**
-     * Predicts the human forward/right movement and jump tendency for one tick.
-     * Movement is expressed relative to the bot's yaw, in the same normalized
-     * units as the training labels (1.0 is roughly sprint speed).
-     *
-     * @return suggestion or null when the movement head is absent or gated
-     */
     public MovementSuggestion suggestMovement(double hpRatio, double ammoRatio, double enemyDistance,
+                                              double enemyCos, double enemySin, boolean underFire,
                                               boolean onGround, boolean shieldActive, boolean reloading,
                                               boolean insideZone, double edgeDistance,
                                               double prevForward, double prevRight, String style) {
-        if (!isActive() || movement == null || (!movementActive && !jumpActive)) return null;
-        String key = style != null ? style.toUpperCase() : "";
-        MovementWeights weights = movement.styles.getOrDefault(key, movement.global);
-        double[] features = movementFeatures(hpRatio, ammoRatio, enemyDistance, onGround,
-                shieldActive, reloading, insideZone, edgeDistance, prevForward, prevRight, style);
-        double[] normalized = new double[features.length];
-        for (int i = 0; i < features.length; i++) {
-            double m = i < movement.mean.length ? movement.mean[i] : 0.0;
-            double s = i < movement.std.length ? movement.std[i] : 1.0;
-            normalized[i] = (features[i] - m) / (s < 1e-6 ? 1.0 : s);
-        }
+        MovementModel model = this.movement;
+        if (!isActive() || model == null || (!hasMovement() && !hasLearnedJump())) return null;
+        double[] f = new double[MOVEMENT_FEATURES.length];
+        f[0] = clamp(hpRatio, 0.0, 1.0);
+        f[1] = clamp(ammoRatio, 0.0, 1.0);
+        f[2] = clamp(enemyDistance / 32.0, 0.0, 4.0);
+        f[3] = clamp(enemyCos, -1.0, 1.0);
+        f[4] = clamp(enemySin, -1.0, 1.0);
+        f[5] = underFire ? 1.0 : 0.0;
+        f[6] = onGround ? 1.0 : 0.0;
+        f[7] = shieldActive ? 1.0 : 0.0;
+        f[8] = reloading ? 1.0 : 0.0;
+        f[9] = insideZone ? 1.0 : 0.0;
+        f[10] = clamp(edgeDistance / 20.0, 0.0, 2.0);
+        f[11] = clamp(prevForward, -1.0, 1.0);
+        f[12] = clamp(prevRight, -1.0, 1.0);
+        writeStyleOneHot(f, 13, style);
+        double[] x = normalize(f, model.mean, model.std);
+
         double forward = 0.0;
         double right = 0.0;
-        if (movementActive) {
-            forward = clamp(dot(weights.forward, normalized), -1.0, 1.0);
-            right = clamp(dot(weights.right, normalized), -1.0, 1.0);
+        if (hasMovement()) {
+            double[] out = model.net.forward(x);
+            forward = clamp(out[0], -1.0, 1.0);
+            right = clamp(out[1], -1.0, 1.0);
         }
         double jump = 0.0;
-        if (jumpActive && weights.jump != null && weights.jump.length == MOVEMENT_FEATURE_COUNT) {
-            double z = dot(weights.jump, normalized);
-            jump = 1.0 / (1.0 + Math.exp(-Math.max(-30.0, Math.min(30.0, z))));
+        if (hasLearnedJump()) {
+            double[] out = model.jumpNet.forward(x);
+            jump = Double.isFinite(out[0]) ? sigmoid(out[0]) : 0.0;
         }
         if (!Double.isFinite(forward) || !Double.isFinite(right)) return null;
         return new MovementSuggestion(forward, right, jump);
     }
 
-    private double[] movementFeatures(double hpRatio, double ammoRatio, double enemyDistance,
-                                     boolean onGround, boolean shieldActive, boolean reloading,
-                                     boolean insideZone, double edgeDistance,
-                                     double prevForward, double prevRight, String style) {
-        double[] f = new double[MOVEMENT_FEATURE_COUNT];
-        f[0] = 1.0;
-        f[1] = clamp(hpRatio, 0.0, 1.0);
-        f[2] = clamp(ammoRatio, 0.0, 1.0);
-        f[3] = clamp(enemyDistance / 32.0, 0.0, 4.0);
+    public GoalSuggestion suggestGoals(double hpRatio, double ammoRatio, double enemyDistance,
+                                       boolean underFire, boolean onGround, boolean shieldActive,
+                                       boolean reloading, boolean insideZone, double edgeDistance,
+                                       double coverNodes8m, double nearestCoverM, String style) {
+        GoalModel model = this.goals;
+        if (!hasGoals() || model == null) return null;
+        double[] f = new double[GOAL_FEATURES.length];
+        f[0] = clamp(hpRatio, 0.0, 1.0);
+        f[1] = clamp(ammoRatio, 0.0, 1.0);
+        f[2] = clamp(enemyDistance / 32.0, 0.0, 4.0);
+        f[3] = underFire ? 1.0 : 0.0;
         f[4] = onGround ? 1.0 : 0.0;
         f[5] = shieldActive ? 1.0 : 0.0;
         f[6] = reloading ? 1.0 : 0.0;
         f[7] = insideZone ? 1.0 : 0.0;
         f[8] = clamp(edgeDistance / 20.0, 0.0, 2.0);
-        f[9] = clamp(prevForward, -1.0, 1.0);
-        f[10] = clamp(prevRight, -1.0, 1.0);
-        String key = style != null ? style.toUpperCase() : "";
-        for (int i = 0; i < STYLES.length; i++) {
-            f[11 + i] = STYLES[i].equals(key) ? 1.0 : 0.0;
-        }
-        return f;
-    }
-
-    public boolean hasGoals() {
-        return isActive() && goals != null && goals.active && enableGoals;
-    }
-
-    public boolean hasHoldGoal() {
-        return hasGoals() && goals.holdActive;
-    }
-
-    public boolean hasRetreatGoal() {
-        return hasGoals() && goals.retreatActive;
-    }
-
-    public double getGoalHoldThreshold() {
-        return goals != null ? goals.holdThreshold : 0.60;
-    }
-
-    public double getGoalRetreatThreshold() {
-        return goals != null ? goals.retreatThreshold : 0.65;
-    }
-
-    /**
-     * Human chances of pausing and of retreating/covering in this situation.
-     * The values are independent binary probabilities, not shares of one softmax.
-     */
-    public GoalSuggestion suggestGoals(double hpRatio, double ammoRatio, double enemyDistance,
-                                       boolean underFire, boolean onGround, boolean shieldActive,
-                                       boolean reloading, boolean insideZone, double edgeDistance,
-                                       double coverNodes8m, double nearestCoverM, String style) {
-        if (!hasGoals()) return null;
-        double[] features = goalFeatures(hpRatio, ammoRatio, enemyDistance, underFire, onGround,
-                shieldActive, reloading, insideZone, edgeDistance, coverNodes8m, nearestCoverM, style);
-        double[] normalized = new double[features.length];
-        for (int i = 0; i < features.length; i++) {
-            double m = i < goals.mean.length ? goals.mean[i] : 0.0;
-            double s = i < goals.std.length ? goals.std[i] : 1.0;
-            normalized[i] = (features[i] - m) / (s < 1e-6 ? 1.0 : s);
-        }
-        double hold = sigmoid(dot(goals.holdWeights, normalized));
-        double retreat = sigmoid(dot(goals.retreatWeights, normalized));
+        f[9] = clamp(coverNodes8m / 4.0, 0.0, 2.0);
+        f[10] = clamp(nearestCoverM / 8.0, 0.0, 2.0);
+        writeStyleOneHot(f, 11, style);
+        double[] x = normalize(f, model.mean, model.std);
+        double[] out = model.net.forward(x);
+        double hold = sigmoid(out[0]);
+        double retreat = sigmoid(out[1]);
         if (!Double.isFinite(hold) || !Double.isFinite(retreat)) return null;
         return new GoalSuggestion(hold, retreat);
     }
 
-    private double[] goalFeatures(double hpRatio, double ammoRatio, double enemyDistance,
-                                  boolean underFire, boolean onGround, boolean shieldActive,
-                                  boolean reloading, boolean insideZone, double edgeDistance,
-                                  double coverNodes8m, double nearestCoverM, String style) {
-        double[] f = new double[GOAL_FEATURE_COUNT];
-        f[0] = 1.0;
-        f[1] = clamp(hpRatio, 0.0, 1.0);
-        f[2] = clamp(ammoRatio, 0.0, 1.0);
-        f[3] = clamp(enemyDistance / 32.0, 0.0, 4.0);
-        f[4] = underFire ? 1.0 : 0.0;
-        f[5] = onGround ? 1.0 : 0.0;
-        f[6] = shieldActive ? 1.0 : 0.0;
-        f[7] = reloading ? 1.0 : 0.0;
-        f[8] = insideZone ? 1.0 : 0.0;
-        f[9] = clamp(edgeDistance / 20.0, 0.0, 2.0);
-        f[10] = clamp(coverNodes8m / 4.0, 0.0, 2.0);
-        f[11] = clamp(nearestCoverM / 8.0, 0.0, 2.0);
+    private static double[] buildAimFeatures(double distance, double yawErrorDeg, double pitchErrorDeg,
+                                             double prevYawErrorDeg, double prevPitchErrorDeg,
+                                             double prevYawStepDeg, double prevPitchStepDeg,
+                                             double targetAngularSpeedDeg, boolean targetMoving,
+                                             boolean onGround, boolean reloading,
+                                             double targetHealthRatio, String style) {
+        double[] f = new double[AIM_FEATURES.length];
+        double ye = clamp(yawErrorDeg / 180.0, -2.0, 2.0);
+        double pe = clamp(pitchErrorDeg / 90.0, -2.0, 2.0);
+        f[0] = clamp(distance / 32.0, 0.0, 4.0);
+        f[1] = ye;
+        f[2] = pe;
+        f[3] = clamp(prevYawErrorDeg / 180.0, -2.0, 2.0);
+        f[4] = clamp(prevPitchErrorDeg / 90.0, -2.0, 2.0);
+        f[5] = clamp(prevYawStepDeg / 60.0, -1.0, 1.0);
+        f[6] = clamp(prevPitchStepDeg / 60.0, -1.0, 1.0);
+        f[7] = Math.abs(ye);
+        f[8] = Math.abs(pe);
+        f[9] = clamp(targetAngularSpeedDeg / 180.0, 0.0, 4.0);
+        f[10] = targetMoving ? 1.0 : 0.0;
+        f[11] = onGround ? 1.0 : 0.0;
+        f[12] = reloading ? 1.0 : 0.0;
+        f[13] = clamp(targetHealthRatio, 0.0, 1.0);
+        writeStyleOneHot(f, 14, style);
+        return f;
+    }
+
+    private static void writeStyleOneHot(double[] f, int offset, String style) {
         String key = style != null ? style.toUpperCase() : "";
         for (int i = 0; i < STYLES.length; i++) {
-            f[12 + i] = STYLES[i].equals(key) ? 1.0 : 0.0;
+            f[offset + i] = STYLES[i].equals(key) ? 1.0 : 0.0;
         }
-        return f;
+    }
+
+    private static double[] normalize(double[] f, double[] mean, double[] std) {
+        double[] out = new double[f.length];
+        for (int i = 0; i < f.length; i++) {
+            double m = i < mean.length ? mean[i] : 0.0;
+            double s = i < std.length ? std[i] : 1.0;
+            out[i] = (f[i] - m) / (s < 1e-6 ? 1.0 : s);
+        }
+        return out;
+    }
+
+    private static AimModel parseAim(JsonObject obj) {
+        if (obj == null) return null;
+        JsonObject norm = obj.getAsJsonObject("normalization");
+        Mlp net = parseMlp(obj.getAsJsonObject("network"), AIM_FEATURES.length, 2);
+        if (norm == null || net == null) return null;
+        double[] mean = readDoubleArray(norm, "mean", AIM_FEATURES.length);
+        double[] std = fixStd(readDoubleArray(norm, "std", AIM_FEATURES.length));
+        double scale = obj.has("output_scale_deg") ? obj.get("output_scale_deg").getAsDouble() : 60.0;
+        double[][] res2d = readMatrix(obj, "residuals_2d");
+        boolean shootActive = false;
+        Mlp shootNet = null;
+        if (obj.has("shoot") && obj.get("shoot").isJsonObject()) {
+            JsonObject shoot = obj.getAsJsonObject("shoot");
+            shootActive = shoot.has("active") && shoot.get("active").getAsBoolean();
+            if (shoot.has("network") && shoot.get("network").isJsonObject()) {
+                shootNet = parseMlp(shoot.getAsJsonObject("network"), AIM_FEATURES.length, 1);
+            }
+        }
+        return new AimModel(mean, std, scale, net, res2d, shootActive, shootNet);
+    }
+
+    private static MovementModel parseMovement(JsonObject obj) {
+        if (obj == null) return null;
+        JsonObject norm = obj.getAsJsonObject("normalization");
+        Mlp net = parseMlp(obj.getAsJsonObject("network"), MOVEMENT_FEATURES.length, 2);
+        if (norm == null || net == null) return null;
+        double[] mean = readDoubleArray(norm, "mean", MOVEMENT_FEATURES.length);
+        double[] std = fixStd(readDoubleArray(norm, "std", MOVEMENT_FEATURES.length));
+        boolean active = obj.has("active") && obj.get("active").getAsBoolean();
+        boolean jumpActive = obj.has("jump_active") && obj.get("jump_active").getAsBoolean();
+        Mlp jumpNet = obj.has("jump_network") && obj.get("jump_network").isJsonObject()
+                ? parseMlp(obj.getAsJsonObject("jump_network"), MOVEMENT_FEATURES.length, 1) : null;
+        return new MovementModel(mean, std, net, jumpNet, active, jumpActive);
+    }
+
+    private static GoalModel parseGoals(JsonObject obj) {
+        if (obj == null) return null;
+        JsonObject norm = obj.getAsJsonObject("normalization");
+        Mlp net = parseMlp(obj.getAsJsonObject("network"), GOAL_FEATURES.length, 2);
+        if (norm == null || net == null) return null;
+        double[] mean = readDoubleArray(norm, "mean", GOAL_FEATURES.length);
+        double[] std = fixStd(readDoubleArray(norm, "std", GOAL_FEATURES.length));
+        double holdThr = obj.has("hold_threshold") ? obj.get("hold_threshold").getAsDouble() : 0.55;
+        double retreatThr = obj.has("retreat_threshold") ? obj.get("retreat_threshold").getAsDouble() : 0.55;
+        boolean active = obj.has("active") && obj.get("active").getAsBoolean();
+        boolean holdActive = obj.has("hold_active") && obj.get("hold_active").getAsBoolean();
+        boolean retreatActive = obj.has("retreat_active") && obj.get("retreat_active").getAsBoolean();
+        return new GoalModel(mean, std, net, holdThr, retreatThr, active, holdActive, retreatActive);
+    }
+
+    private static Mlp parseMlp(JsonObject obj, int expectedIn, int expectedOut) {
+        if (obj == null || !obj.has("layers") || !obj.get("layers").isJsonArray()) return null;
+        JsonArray layersJson = obj.getAsJsonArray("layers");
+        if (layersJson.size() == 0) return null;
+        Layer[] layers = new Layer[layersJson.size()];
+        int prev = expectedIn;
+        for (int i = 0; i < layersJson.size(); i++) {
+            JsonObject lObj = layersJson.get(i).getAsJsonObject();
+            double[][] w = readMatrix(lObj, "w");
+            double[] b = readDoubleArray(lObj, "b", w.length);
+            if (w.length == 0 || w[0].length != prev) return null;
+            layers[i] = new Layer(w, b);
+            prev = b.length;
+        }
+        return prev == expectedOut ? new Mlp(layers) : null;
+    }
+
+    private static double[] readDoubleArray(JsonObject obj, String key, int length) {
+        double[] values = new double[length];
+        if (obj == null || !obj.has(key) || !obj.get(key).isJsonArray()) return values;
+        JsonArray arr = obj.getAsJsonArray(key);
+        for (int i = 0; i < length && i < arr.size(); i++) {
+            values[i] = arr.get(i).getAsDouble();
+        }
+        return values;
+    }
+
+    private static double[][] readMatrix(JsonObject obj, String key) {
+        if (obj == null || !obj.has(key) || !obj.get(key).isJsonArray()) return new double[0][0];
+        JsonArray rows = obj.getAsJsonArray(key);
+        double[][] out = new double[rows.size()][];
+        for (int i = 0; i < rows.size(); i++) {
+            JsonArray row = rows.get(i).getAsJsonArray();
+            double[] v = new double[row.size()];
+            for (int j = 0; j < row.size(); j++) v[j] = row.get(j).getAsDouble();
+            out[i] = v;
+        }
+        return out;
+    }
+
+    private static double[] fixStd(double[] std) {
+        for (int i = 0; i < std.length; i++) {
+            if (!Double.isFinite(std[i]) || std[i] < 1e-6) std[i] = 1.0;
+        }
+        return std;
     }
 
     private static double sigmoid(double value) {
-        double z = clamp(value, -30.0, 30.0);
-        return 1.0 / (1.0 + Math.exp(-z));
-    }
-
-    private double[] features(double distance, double yawErrorDeg, double pitchErrorDeg,                              double targetAngularSpeedDeg, boolean targetMoving,
-                              boolean onGround, double skillFactor, double currentAngularSpeedDeg,
-                              double targetHealthRatio, String style) {
-        double[] f = new double[FEATURES.length];
-        f[0] = 1.0;
-        f[1] = clamp(distance / 32.0, 0.0, 4.0);
-        f[2] = clamp(yawErrorDeg / 180.0, -2.0, 2.0);
-        f[3] = clamp(pitchErrorDeg / 90.0, -2.0, 2.0);
-        f[4] = clamp(targetAngularSpeedDeg / 180.0, 0.0, 4.0);
-        f[5] = targetMoving ? 1.0 : 0.0;
-        f[6] = onGround ? 1.0 : 0.0;
-        f[7] = 1.0;
-        f[8] = clamp(skillFactor, 0.0, 1.0);
-        f[9] = clamp(currentAngularSpeedDeg / 180.0, 0.0, 4.0);
-        f[10] = clamp(targetHealthRatio, 0.0, 1.0);
-        String key = style != null ? style.toUpperCase() : "";
-        for (int i = 0; i < STYLES.length; i++) {
-            f[11 + i] = STYLES[i].equals(key) ? 1.0 : 0.0;
-        }
-        f[15] = Math.abs(f[2]);
-        return f;
-    }
-
-    private double[] normalize(double[] features) {
-        double[] normalized = new double[features.length];
-        for (int i = 0; i < features.length; i++) {
-            double m = i < mean.length ? mean[i] : 0.0;
-            double s = i < std.length ? std[i] : 1.0;
-            normalized[i] = (features[i] - m) / (s < 1e-6 ? 1.0 : s);
-        }
-        return normalized;
-    }
-
-    private static double dot(double[] a, double[] b) {
-        int n = Math.min(a.length, b.length);
-        double sum = 0.0;
-        for (int i = 0; i < n; i++) sum += a[i] * b[i];
-        return sum;
-    }
-
-    private static double[] readArray(JsonObject object, String key) {
-        return readArray(object, key, FEATURES.length);
-    }
-
-    private static double[] readArray(JsonObject object, String key, int length) {
-        double[] values = new double[length];
-        if (object == null || !object.has(key) || !object.get(key).isJsonArray()) return values;
-        JsonArray array = object.getAsJsonArray(key);
-        for (int i = 0; i < values.length && i < array.size(); i++) {
-            try {
-                values[i] = array.get(i).getAsDouble();
-            } catch (Throwable ignored) {
-                values[i] = 0.0;
-            }
-        }
-        return values;
-    }
-
-    private static Model parseModel(JsonObject object) {
-        if (object == null || !object.has("aim")) return null;
-        JsonObject aim = object.getAsJsonObject("aim");
-        double[] yaw = readWeights(aim, "yaw_weights");
-        double[] pitch = readWeights(aim, "pitch_weights");
-        double[] yawQuantiles = readFlexibleArray(aim, "yaw_quantiles");
-        double[] pitchQuantiles = readFlexibleArray(aim, "pitch_quantiles");
-        double[] shoot = null;
-        double shootBias = 0.0;
-        if (object.has("shoot")) {
-            JsonObject shootObject = object.getAsJsonObject("shoot");
-            if (shootObject.has("weights") && shootObject.get("weights").isJsonArray()
-                    && shootObject.getAsJsonArray("weights").size() > 0) {
-                shoot = readWeights(shootObject, "weights");
-            }
-            shootBias = shootObject.has("bias") ? shootObject.get("bias").getAsDouble() : 0.0;
-        }
-        return new Model(yaw, pitch, yawQuantiles, pitchQuantiles, shoot, shootBias);
-    }
-
-    private static MovementModel parseMovement(JsonObject object) {
-        if (object == null || !object.has("global") || !object.get("global").isJsonObject()) {
-            return null;
-        }
-        JsonObject normalization = object.has("normalization")
-                ? object.getAsJsonObject("normalization") : new JsonObject();
-        double[] mean = readArray(normalization, "mean", MOVEMENT_FEATURE_COUNT);
-        double[] std = readArray(normalization, "std", MOVEMENT_FEATURE_COUNT);
-        for (int i = 0; i < std.length; i++) {
-            if (!Double.isFinite(std[i]) || std[i] < 1e-6) std[i] = 1.0;
-        }
-        MovementWeights global = parseMovementWeights(object.getAsJsonObject("global"));
-        if (global == null) return null;
-        Map<String, MovementWeights> styles = new ConcurrentHashMap<>();
-        if (object.has("styles") && object.get("styles").isJsonObject()) {
-            for (Map.Entry<String, JsonElement> entry : object.getAsJsonObject("styles").entrySet()) {
-                if (!entry.getValue().isJsonObject()) continue;
-                MovementWeights weights = parseMovementWeights(entry.getValue().getAsJsonObject());
-                if (weights != null) styles.put(entry.getKey().toUpperCase(), weights);
-            }
-        }
-        boolean active = !object.has("active") || object.get("active").getAsBoolean();
-        boolean jumpActive = object.has("jump_active") && object.get("jump_active").getAsBoolean();
-        return new MovementModel(mean, std, global, styles, active, jumpActive);
-    }
-
-    private static MovementWeights parseMovementWeights(JsonObject object) {
-        double[] forward = parseWeights(object, "forward_weights", MOVEMENT_FEATURE_COUNT);
-        double[] right = parseWeights(object, "right_weights", MOVEMENT_FEATURE_COUNT);
-        if (forward == null || right == null) return null;
-        double[] jump = parseWeights(object, "jump_weights", MOVEMENT_FEATURE_COUNT);
-        return new MovementWeights(forward, right, jump);
-    }
-
-    private static GoalModel parseGoals(JsonObject object) {
-        if (object == null || !object.has("hold_weights")) return null;
-        JsonObject normalization = object.has("normalization")
-                ? object.getAsJsonObject("normalization") : new JsonObject();
-        double[] mean = readArray(normalization, "mean", GOAL_FEATURE_COUNT);
-        double[] std = readArray(normalization, "std", GOAL_FEATURE_COUNT);
-        for (int i = 0; i < std.length; i++) {
-            if (!Double.isFinite(std[i]) || std[i] < 1e-6) std[i] = 1.0;
-        }
-        double[] hold = parseWeights(object, "hold_weights", GOAL_FEATURE_COUNT);
-        double[] retreat = parseWeights(object, "retreat_weights", GOAL_FEATURE_COUNT);
-        if (hold == null || retreat == null) return null;
-        double holdThreshold = object.has("hold_threshold")
-                ? object.get("hold_threshold").getAsDouble() : 0.60;
-        double retreatThreshold = object.has("retreat_threshold")
-                ? object.get("retreat_threshold").getAsDouble() : 0.65;
-        boolean active = object.has("active") && object.get("active").getAsBoolean();
-        boolean holdActive = object.has("hold_active") && object.get("hold_active").getAsBoolean();
-        boolean retreatActive = object.has("retreat_active") && object.get("retreat_active").getAsBoolean();
-        return new GoalModel(mean, std, hold, retreat, holdThreshold, retreatThreshold,
-                active, holdActive, retreatActive);
-    }
-
-    private static double[] parseWeights(JsonObject object, String key, int length) {
-        if (object == null || !object.has(key) || !object.get(key).isJsonArray()) return null;
-        JsonArray array = object.getAsJsonArray(key);
-        if (array.size() < length) return null;
-        double[] weights = new double[length];
-        for (int i = 0; i < length; i++) {
-            weights[i] = array.get(i).getAsDouble();
-        }
-        return weights;
-    }
-
-    private static double[] readFlexibleArray(JsonObject object, String key) {
-        if (object == null || !object.has(key) || !object.get(key).isJsonArray()) {
-            return new double[0];
-        }
-        JsonArray array = object.getAsJsonArray(key);
-        double[] values = new double[array.size()];
-        for (int i = 0; i < array.size(); i++) {
-            values[i] = array.get(i).getAsDouble();
-        }
-        return values;
-    }
-
-    private static double sampleQuantile(double[] quantiles) {
-        double u = ThreadLocalRandom.current().nextDouble();
-        double position = u * (quantiles.length - 1);
-        int low = (int) Math.floor(position);
-        int high = Math.min(quantiles.length - 1, low + 1);
-        double fraction = position - low;
-        return quantiles[low] + (quantiles[high] - quantiles[low]) * fraction;
-    }
-
-    private static double[] readWeights(JsonObject object, String key) {
-        if (object == null || !object.has(key) || !object.get(key).isJsonArray()) {
-            return new double[FEATURES.length];
-        }
-        JsonArray array = object.getAsJsonArray(key);
-        double[] weights = new double[FEATURES.length];
-        for (int i = 0; i < weights.length && i < array.size(); i++) {
-            weights[i] = array.get(i).getAsDouble();
-        }
-        return weights;
+        return 1.0 / (1.0 + Math.exp(-clamp(value, -30.0, 30.0)));
     }
 
     private static double clamp(double value, double min, double max) {
         return Math.max(min, Math.min(max, value));
+    }
+
+    private record Layer(double[][] w, double[] b) {
+    }
+
+    private record Mlp(Layer[] layers) {
+        double[] forward(double[] input) {
+            double[] cur = input;
+            for (int l = 0; l < layers.length; l++) {
+                Layer layer = layers[l];
+                boolean activate = l < layers.length - 1;
+                double[] next = new double[layer.b.length];
+                for (int r = 0; r < layer.w.length; r++) {
+                    double[] row = layer.w[r];
+                    double sum = layer.b[r];
+                    for (int c = 0; c < row.length; c++) sum += row[c] * cur[c];
+                    next[r] = activate ? Math.tanh(sum) : sum;
+                }
+                cur = next;
+            }
+            return cur;
+        }
     }
 
     public record AimSuggestion(double yawStep, double pitchStep) {
@@ -675,21 +540,16 @@ public final class LearnedBehavior {
     public record GoalSuggestion(double holdProbability, double retreatProbability) {
     }
 
-    private record GoalModel(double[] mean, double[] std, double[] holdWeights, double[] retreatWeights,
-                             double holdThreshold, double retreatThreshold,
-                             boolean active, boolean holdActive, boolean retreatActive) {
+    private record AimModel(double[] mean, double[] std, double outputScaleDeg, Mlp net,
+                            double[][] residuals2d, boolean shootActive, Mlp shootNet) {
     }
 
-    private record MovementWeights(double[] forward, double[] right, double[] jump) {
-    }
-
-    private record MovementModel(double[] mean, double[] std, MovementWeights global,
-                                 Map<String, MovementWeights> styles,
+    private record MovementModel(double[] mean, double[] std, Mlp net, Mlp jumpNet,
                                  boolean active, boolean jumpActive) {
     }
 
-    private record Model(double[] yawWeights, double[] pitchWeights,
-                         double[] yawQuantiles, double[] pitchQuantiles,
-                         double[] shootWeights, double shootBias) {
+    private record GoalModel(double[] mean, double[] std, Mlp net,
+                             double holdThreshold, double retreatThreshold,
+                             boolean active, boolean holdActive, boolean retreatActive) {
     }
 }

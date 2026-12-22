@@ -1199,7 +1199,7 @@ public class BotAI extends BukkitRunnable {
 
         // Tactical combat jumping (dodging bullet fire while strafing/moving, realistic cooldown)
         LearnedBehavior learned = bot.getPlugin() != null ? bot.getPlugin().getLearnedBehavior() : null;
-        LearnedBehavior.MovementSuggestion learnedMove = learnedMovement(learned, player, data, healthRatio, dist3D);
+        LearnedBehavior.MovementSuggestion learnedMove = learnedMovement(learned, player, data, healthRatio, dist3D, p2Loc);
         LearnedBehavior.GoalSuggestion learnedGoal = learnedGoals(learned, player, data, healthRatio, dist3D);
 
         if (holdCooldown > 0) holdCooldown--;
@@ -1230,7 +1230,8 @@ public class BotAI extends BukkitRunnable {
 
         double jumpChance = profile.tacticalJumpChance;
         if (learnedMove != null && learned != null && learned.hasLearnedJump()) {
-            jumpChance = Math.max(jumpChance, Math.min(0.08, learnedMove.jumpProbability()));
+            double learnedJump = Math.min(0.08, learnedMove.jumpProbability());
+            jumpChance = jumpChance * 0.5 + learnedJump * 0.5;
         }
 
         if (bot.isOnGround() && tacticalJumpCooldown <= 0 && tactic != CombatTactic.SNIPE) {
@@ -1479,11 +1480,23 @@ public class BotAI extends BukkitRunnable {
 
     private LearnedBehavior.MovementSuggestion learnedMovement(LearnedBehavior learned, Player player,
                                                                PlayerData data, double healthRatio,
-                                                               double dist3D) {
+                                                               double dist3D, Location targetLoc) {
         if (learned == null || !(learned.hasMovement() || learned.hasLearnedJump())) return null;
         double ammoRatio = (data != null && data.maxAmmo > 0) ? data.ammo / data.maxAmmo : 1.0;
         boolean reloading = com.rounds.item.GunItem.isReloading(player.getUniqueId());
+        boolean underFire = lastAttackedTime > 0
+                && System.currentTimeMillis() - lastAttackedTime <= 1000;
         Location loc = player.getLocation();
+        double enemyCos = 0.0;
+        double enemySin = 0.0;
+        if (targetLoc != null) {
+            double dx = targetLoc.getX() - loc.getX();
+            double dz = targetLoc.getZ() - loc.getZ();
+            double targetYaw = Math.toDegrees(Math.atan2(-dx, dz));
+            double relRad = Math.toRadians(normalizeAngleDeg(targetYaw - loc.getYaw()));
+            enemyCos = Math.cos(relRad);
+            enemySin = Math.sin(relRad);
+        }
         boolean inside = true;
         double edge = 20.0;
         com.rounds.blocks.BlockStorage.ZoneBounds bounds =
@@ -1496,8 +1509,8 @@ public class BotAI extends BukkitRunnable {
         double yaw = Math.toRadians(loc.getYaw());
         double prevForward = (lastMoveX * -Math.sin(yaw) + lastMoveZ * Math.cos(yaw)) / 0.25;
         double prevRight = (lastMoveX * -Math.cos(yaw) + lastMoveZ * -Math.sin(yaw)) / 0.25;
-        return learned.suggestMovement(healthRatio, ammoRatio, dist3D, bot.isOnGround(),
-                data != null && data.shieldActive, reloading, inside, edge,
+        return learned.suggestMovement(healthRatio, ammoRatio, dist3D, enemyCos, enemySin, underFire,
+                bot.isOnGround(), data != null && data.shieldActive, reloading, inside, edge,
                 prevForward, prevRight, getPlaystyle().name());
     }
 
@@ -1564,12 +1577,14 @@ public class BotAI extends BukkitRunnable {
         boolean targetMoving = velocity.lengthSquared() > 0.0025;
         double targetHealthRatio = target.getMaxHealth() > 0
                 ? target.getHealth() / target.getMaxHealth() : 1.0;
-        double probability = learned.shootProbability(distance, yawError, pitchError, targetAngular,
-                targetMoving, bot.isOnGround(), bot.getSkillFactor(), bot.getLastAimAngularSpeed(),
+        boolean reloadingNow = com.rounds.item.GunItem.isReloading(player.getUniqueId());
+        double probability = learned.shootProbability(distance, yawError, pitchError,
+                bot.getPrevAimYawError(), bot.getPrevAimPitchError(),
+                bot.getPrevAimYawStep(), bot.getPrevAimPitchStep(),
+                targetAngular, targetMoving, bot.isOnGround(), reloadingNow,
                 targetHealthRatio, getPlaystyle().name());
-        // Human probabilities are per 20 Hz frame; scale them to a ready-to-fire
-        // decision, with a small floor so low-confidence bots still eventually shoot.
-        double chance = Math.max(0.05, Math.min(0.95, probability * 1.5));
+        // Calibrated per-frame human probability; small floor prevents permanent stall.
+        double chance = Math.max(0.05, Math.min(0.95, probability));
         return ThreadLocalRandom.current().nextDouble() < chance;
     }
 

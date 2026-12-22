@@ -46,6 +46,11 @@ public class FakeBot {
     private Location lastJumpAttemptLoc = null;
     private boolean attemptNearLimitJumps = false;
     private double lastAimAngularSpeed = 0.0;
+    private double prevAimYawError = 0.0;
+    private double prevAimPitchError = 0.0;
+    private double prevAimYawStep = 0.0;
+    private double prevAimPitchStep = 0.0;
+    private UUID lastAimTargetId = null;
     private float aimDriftYaw = 0f;
     private float aimDriftPitch = 0f;
     private float targetDriftYaw = 0f;
@@ -245,6 +250,11 @@ public class FakeBot {
     public double getLastAimAngularSpeed() {
         return this.lastAimAngularSpeed;
     }
+
+    public double getPrevAimYawError() { return this.prevAimYawError; }
+    public double getPrevAimPitchError() { return this.prevAimPitchError; }
+    public double getPrevAimYawStep() { return this.prevAimYawStep; }
+    public double getPrevAimPitchStep() { return this.prevAimPitchStep; }
 
     public double getPersonaAimMultiplier() {
         return personaAimMultiplier;
@@ -615,10 +625,20 @@ public class FakeBot {
             targetMoving = velocity.lengthSquared() > 0.0025;
             targetHealthRatio = aimTarget.getHealth() / Math.max(1.0, aimTarget.getMaxHealth());
         }
+        UUID aimTargetId = aimTarget != null ? aimTarget.getUniqueId() : null;
+        if (aimTargetId == null || !aimTargetId.equals(lastAimTargetId)) {
+            prevAimYawError = dyaw;
+            prevAimPitchError = dpitch;
+            prevAimYawStep = 0.0;
+            prevAimPitchStep = 0.0;
+            lastAimTargetId = aimTargetId;
+        }
+        boolean reloadingNow = com.rounds.item.GunItem.isReloading(p.getUniqueId());
         LearnedBehavior learned = getPlugin() != null ? getPlugin().getLearnedBehavior() : null;
         LearnedBehavior.AimSuggestion suggestion = learned != null
-                ? learned.suggestAim(featureDistance, dyaw, dpitch, targetAngular,
-                        targetMoving, p.isOnGround(), getSkillFactor(), lastAimAngularSpeed,
+                ? learned.suggestAim(featureDistance, dyaw, dpitch,
+                        prevAimYawError, prevAimPitchError, prevAimYawStep, prevAimPitchStep,
+                        targetAngular, targetMoving, p.isOnGround(), reloadingNow,
                         targetHealthRatio, getPlaystyle().name())
                 : null;
         if (suggestion != null) {
@@ -637,6 +657,10 @@ public class FakeBot {
             if (stepPitch < -maxPitchDeg) stepPitch = -maxPitchDeg;
         }
         lastAimAngularSpeed = Math.abs(stepYaw) + Math.abs(stepPitch);
+        prevAimYawError = dyaw;
+        prevAimPitchError = dpitch;
+        prevAimYawStep = stepYaw;
+        prevAimPitchStep = stepPitch;
 
         float newYaw = curYaw + stepYaw;
         float newPitch = curPitch + stepPitch;

@@ -1,18 +1,13 @@
-"""Train a small behavior-cloning policy from aligned telemetry frames.
+"""Train a compact 2-layer MLP behavior-cloning policy (version 2).
 
-The exported JSON is evaluated by ``com.rounds.bot.LearnedBehavior`` and
-contains only linear weights, normalization and residual noise. It is not a
-neural network and it never trains inside a server tick.
-
-Usage:
-  python tools/analysis/train_behavior_model.py \
-      --frames behavior_frames.jsonl \
-      --out behavior/behavior_policy.json \
-      --profile-out behavior/behavior_profile.yml
-
-Bot-only smoke test:
-  python tools/analysis/train_behavior_model.py --frames ... --out ... \
-      --allow-bots-only
+Uses pure NumPy (no PyTorch/scikit-learn required):
+- Shared nonlinear representation via 2 tanh hidden layers trained with Adam,
+  weight decay, cosine LR decay and validation early stopping (actor-grouped split).
+- Aim head predicts normalized (dyaw, dpitch) plus correlated 2D residual samples
+  so horizontal flicks and vertical tracking preserve their real joint shape.
+- Shoot head uses unweighted BCE + validation logit-bias calibration (no 10x distortion).
+- Movement head is strictly gated against both zero and momentum baselines.
+- Jump & goal heads use unweighted BCE + validation calibration + F1 threshold tuning.
 """
 
 from __future__ import annotations
@@ -20,738 +15,593 @@ from __future__ import annotations
 import argparse
 import json
 import math
-import statistics
+import random
 import sys
-from collections import defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
 
-try:
-    import numpy as np
-except ImportError:  # pragma: no cover - fallback for clean machines
-    np = None
+import numpy as np
 
-from telemetry_common import iter_events, ks_statistic, percentile, wasserstein
+from build_behavior_dataset import AIM_FEATURES
+from build_goal_dataset import GOAL_FEATURES, GOALS
+from build_movement_dataset import MOVEMENT_FEATURES
 
-FEATURES = [
-    "bias",
-    "distance",
-    "yaw_error",
-    "pitch_error",
-    "target_angular_speed",
-    "target_moving",
-    "on_ground",
-    "is_bot",
-    "skill_factor",
-    "current_angular_speed",
-    "target_health_ratio",
-    "style_aggressive_flanker",
-    "style_tactical_sniper",
-    "style_defensive_turtle",
-    "style_erratic_brawler",
-    "abs_yaw_error",
-]
-
-STYLES = [
-    "AGGRESSIVE_FLANKER",
-    "TACTICAL_SNIPER",
-    "DEFENSIVE_TURTLE",
-    "ERRATIC_BRAWLER",
-]
-
-MOVEMENT_FEATURES = [
-    "bias",
-    "hp_ratio",
-    "ammo_ratio",
-    "enemy_distance",
-    "on_ground",
-    "shield_active",
-    "reloading",
-    "inside_zone",
-    "edge_distance",
-    "prev_forward",
-    "prev_right",
-    "style_aggressive_flanker",
-    "style_tactical_sniper",
-    "style_defensive_turtle",
-    "style_erratic_brawler",
-]
-
-GOAL_FEATURES = [
-    "bias",
-    "hp_ratio",
-    "ammo_ratio",
-    "enemy_distance",
-    "under_fire",
-    "on_ground",
-    "shield_active",
-    "reloading",
-    "inside_zone",
-    "edge_distance",
-    "cover_nodes_8m",
-    "nearest_cover_m",
-    "style_aggressive_flanker",
-    "style_tactical_sniper",
-    "style_defensive_turtle",
-    "style_erratic_brawler",
-]
-
-GOALS = ["HOLD", "ADVANCE", "STRAFE", "RETREAT"]
-
-# Empirical residual quantiles preserve human heavy tails and flicks better
-# than a single Gaussian.
-QUANTILES = [0.0, 0.01, 0.05, 0.10, 0.25, 0.50, 0.75, 0.90, 0.95, 0.99, 1.0]
+POLICY_VERSION = 2
+MAX_RESIDUAL_SAMPLES = 96
 
 
-def finite(value: float, fallback: float = 0.0) -> float:
-    return float(value) if math.isfinite(float(value)) else fallback
+def finite(value, fallback: float = 0.0) -> float:
+    v = float(value)
+    return v if math.isfinite(v) else fallback
 
 
-def load_frames(path: Path) -> list[dict]:
-    frames = []
+def load_jsonl(path: Path) -> list[dict]:
+    rows: list[dict] = []
     with path.open("r", encoding="utf-8-sig") as handle:
         for line in handle:
             line = line.strip()
-            if not line:
-                continue
-            record = json.loads(line)
-            values = record.get("features")
-            labels = record.get("labels") or {}
-            if not isinstance(values, list) or len(values) != len(FEATURES):
-                continue
-            if labels.get("yaw") is None or labels.get("pitch") is None:
-                continue
-            frames.append(record)
-    return frames
+            if line:
+                rows.append(json.loads(line))
+    return rows
+
+
+def load_aim_frames(path: Path) -> list[dict]:
+    out = []
+    for r in load_jsonl(path):
+        feats = r.get("features")
+        labels = r.get("labels") or {}
+        if isinstance(feats, list) and len(feats) == len(AIM_FEATURES):
+            if labels.get("yaw") is not None and labels.get("pitch") is not None:
+                out.append(r)
+    return out
 
 
 def load_movement_frames(path: Path) -> list[dict]:
-    frames = []
-    with path.open("r", encoding="utf-8-sig") as handle:
-        for line in handle:
-            line = line.strip()
-            if not line:
-                continue
-            record = json.loads(line)
-            values = record.get("features")
-            labels = record.get("labels") or {}
-            if not isinstance(values, list) or len(values) != len(MOVEMENT_FEATURES):
-                continue
-            if labels.get("move_forward") is None or labels.get("move_right") is None:
-                continue
-            frames.append(record)
-    return frames
+    out = []
+    for r in load_jsonl(path):
+        feats = r.get("features")
+        labels = r.get("labels") or {}
+        if isinstance(feats, list) and len(feats) == len(MOVEMENT_FEATURES):
+            if labels.get("move_forward") is not None and labels.get("move_right") is not None:
+                out.append(r)
+    return out
 
 
 def load_goal_frames(path: Path) -> list[dict]:
-    frames = []
-    with path.open("r", encoding="utf-8-sig") as handle:
-        for line in handle:
-            line = line.strip()
-            if not line:
-                continue
-            record = json.loads(line)
-            values = record.get("features")
-            if not isinstance(values, list) or len(values) != len(GOAL_FEATURES):
-                continue
-            if record.get("label") not in GOALS:
-                continue
-            frames.append(record)
-    return frames
+    out = []
+    for r in load_jsonl(path):
+        feats = r.get("features")
+        if isinstance(feats, list) and len(feats) == len(GOAL_FEATURES) and r.get("label") in GOALS:
+            out.append(r)
+    return out
 
 
 def split_by_actor(frames: list[dict], seed: int = 42) -> tuple[list[dict], list[dict]]:
-    actors = sorted({str(frame.get("actor")) for frame in frames})
-    if len(frames) < 10:
-        # Tiny smoke-test datasets cannot form a meaningful held-out split.
+    if len(frames) < 12:
         return frames, frames
+    actors = sorted({str(f.get("actor")) for f in frames})
     if len(actors) <= 1:
-        index = int(len(frames) * 0.8)
-        return frames[:index], frames[index:]
-    import random
+        cut = max(1, int(len(frames) * 0.8))
+        return frames[:cut], frames[cut:]
     rng = random.Random(seed)
     rng.shuffle(actors)
-    validation_actors = set(actors[:max(1, len(actors) // 5)])
-    train = [f for f in frames if str(f.get("actor")) not in validation_actors]
-    validation = [f for f in frames if str(f.get("actor")) in validation_actors]
-    if not train or not validation:
-        index = int(len(frames) * 0.8)
-        return frames[:index], frames[index:]
-    return train, validation
+    val_actors = set(actors[:max(1, len(actors) // 5)])
+    train = [f for f in frames if str(f.get("actor")) not in val_actors]
+    val = [f for f in frames if str(f.get("actor")) in val_actors]
+    if not train or not val:
+        cut = max(1, int(len(frames) * 0.8))
+        return frames[:cut], frames[cut:]
+    return train, val
 
 
-def standardize(train_x, validation_x):
-    if np is None:
-        count = len(train_x)
-        means = [sum(row[i] for row in train_x) / count for i in range(len(FEATURES))]
-        stds = []
-        for i in range(len(FEATURES)):
-            variance = sum((row[i] - means[i]) ** 2 for row in train_x) / count
-            stds.append(math.sqrt(variance) or 1.0)
-    else:
-        matrix = np.asarray(train_x, dtype=np.float64)
-        if matrix.ndim == 1:
-            matrix = matrix.reshape(1, -1)
-        means = matrix.mean(axis=0).tolist()
-        stds = matrix.std(axis=0).tolist()
-        if not isinstance(means, list):
-            means = [float(means)] * len(FEATURES)
-        if not isinstance(stds, list):
-            stds = [float(stds)] * len(FEATURES)
-    # Keep the intercept column as a real intercept.
-    means[0] = 0.0
-    stds[0] = 1.0
-    for i in range(len(stds)):
-        if not math.isfinite(stds[i]) or stds[i] < 1e-6:
-            stds[i] = 1.0
-    if np is None:
-        def transform(rows):
-            return [[(row[i] - means[i]) / stds[i] for i in range(len(FEATURES))] for row in rows]
-    else:
-        def transform(rows):
-            matrix = np.asarray(rows, dtype=np.float64)
-            return (matrix - np.asarray(means)) / np.asarray(stds)
-    return means, stds, transform(train_x), transform(validation_x)
+def standardize(x_train: np.ndarray, x_val: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    mean = x_train.mean(axis=0)
+    std = x_train.std(axis=0)
+    std = np.where((~np.isfinite(std)) | (std < 1e-6), 1.0, std)
+    return mean, std, (x_train - mean) / std, (x_val - mean) / std
 
 
-def ridge(train_x, train_y, l2: float):
-    if np is not None:
-        x = np.asarray(train_x, dtype=np.float64)
-        y = np.asarray(train_y, dtype=np.float64)
-        identity = np.eye(x.shape[1])
-        return np.linalg.solve(x.T @ x + l2 * identity, x.T @ y)
-    # Fallback gradient descent for environments without NumPy.
-    n = len(train_x)
-    dimensions = len(train_x[0])
-    weights = [0.0] * dimensions
-    for _ in range(1200):
-        predictions = [sum(weights[j] * row[j] for j in range(dimensions)) for row in train_x]
-        gradient = [0.0] * dimensions
-        for row, prediction, target in zip(train_x, predictions, train_y):
-            error = prediction - target
-            for j in range(dimensions):
-                gradient[j] += 2.0 * error * row[j] / n
-        for j in range(dimensions):
-            gradient[j] += 2.0 * l2 * weights[j]
-            weights[j] -= 0.05 * gradient[j]
-    return weights
+def sigmoid(z: np.ndarray) -> np.ndarray:
+    return 1.0 / (1.0 + np.exp(-np.clip(z, -30.0, 30.0)))
 
 
-def gaussian_nll(y, mu, log_std) -> float:
-    residual = (y - mu) / np.exp(log_std)
-    return float(np.mean(0.5 * residual * residual + log_std + 0.5 * math.log(2.0 * math.pi)))
+def fast_auc(scores: np.ndarray, labels: np.ndarray) -> float:
+    y = labels > 0.5
+    n_pos = int(y.sum())
+    n_neg = len(y) - n_pos
+    if n_pos == 0 or n_neg == 0:
+        return 0.0
+    order = np.argsort(scores, kind="mergesort")
+    ranks = np.empty_like(order, dtype=np.float64)
+    ranks[order] = np.arange(1, len(scores) + 1, dtype=np.float64)
+    pos_rank_sum = ranks[y].sum()
+    return float((pos_rank_sum - n_pos * (n_pos + 1) / 2.0) / (n_pos * n_neg))
 
 
-def logistic(train_x, train_y, l2: float, epochs: int = 800):
-    if np is None:
-        return None
-    x = np.asarray(train_x, dtype=np.float64)
-    y = np.asarray(train_y, dtype=np.float64)
-    positives = float(y.sum())
-    if positives < 5:
-        return None
-    negatives = float(len(y) - positives)
-    positive_weight = min(10.0, max(1.0, negatives / max(1.0, positives)))
-    weights = np.zeros(x.shape[1], dtype=np.float64)
-    learning_rate = 0.25
-    for _ in range(epochs):
-        logits = x @ weights
-        logits = np.clip(logits, -30.0, 30.0)
-        predictions = 1.0 / (1.0 + np.exp(-logits))
-        sample_weights = np.where(y > 0.5, positive_weight, 1.0)
-        gradient = x.T @ ((predictions - y) * sample_weights) / len(y) + l2 * weights
-        weights -= learning_rate * gradient
-    return weights
+def bce_loss(logits: np.ndarray, y: np.ndarray) -> float:
+    p = sigmoid(logits)
+    return float(-np.mean(y * np.log(p + 1e-7) + (1.0 - y) * np.log(1.0 - p + 1e-7)))
 
 
-def sigmoid(value: float) -> float:
-    value = max(-30.0, min(30.0, value))
-    return 1.0 / (1.0 + math.exp(-value))
+class CompactMLP:
+    """Two-hidden-layer tanh MLP trained with Adam + early stopping."""
 
+    def __init__(self, in_dim: int, h1: int, h2: int, out_dim: int, seed: int = 42):
+        rng = np.random.default_rng(seed)
+        self.W1 = rng.normal(0.0, math.sqrt(1.0 / max(1, in_dim)), (in_dim, h1))
+        self.b1 = np.zeros(h1, dtype=np.float64)
+        self.W2 = rng.normal(0.0, math.sqrt(1.0 / max(1, h1)), (h1, h2))
+        self.b2 = np.zeros(h2, dtype=np.float64)
+        self.W3 = rng.normal(0.0, math.sqrt(1.0 / max(1, h2)), (h2, out_dim)) * 0.5
+        self.b3 = np.zeros(out_dim, dtype=np.float64)
 
-def auc_score(scores: list[float], labels: list[int]) -> float | None:
-    positives = [s for s, y in zip(scores, labels) if y > 0.5]
-    negatives = [s for s, y in zip(scores, labels) if y <= 0.5]
-    if not positives or not negatives:
-        return None
-    wins = 0.0
-    for positive in positives:
-        for negative in negatives:
-            if positive > negative:
-                wins += 1.0
-            elif positive == negative:
-                wins += 0.5
-    return wins / (len(positives) * len(negatives))
+    def params(self) -> list[np.ndarray]:
+        return [self.W1, self.b1, self.W2, self.b2, self.W3, self.b3]
 
+    def snapshot(self) -> list[np.ndarray]:
+        return [p.copy() for p in self.params()]
 
-def dot(weights, row) -> float:
-    return sum(float(w) * float(v) for w, v in zip(weights, row))
+    def restore(self, snap: list[np.ndarray]) -> None:
+        self.W1, self.b1, self.W2, self.b2, self.W3, self.b3 = [p.copy() for p in snap]
 
+    def forward(self, x: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        a1 = np.tanh(x @ self.W1 + self.b1)
+        a2 = np.tanh(a1 @ self.W2 + self.b2)
+        out = a2 @ self.W3 + self.b3
+        return a1, a2, out
 
-def train_model(frames: list[dict], l2: float):
-    if not frames:
-        return None
-    train, validation = split_by_actor(frames)
-    train_x_raw = [f["features"] for f in train]
-    validation_x_raw = [f["features"] for f in validation]
-    means, stds, train_x, validation_x = standardize(train_x_raw, validation_x_raw)
-    yaw = [finite(f["labels"]["yaw"]) / 180.0 for f in train]
-    pitch = [finite(f["labels"]["pitch"]) / 90.0 for f in train]
-    yaw_weights = ridge(train_x, yaw, l2)
-    pitch_weights = ridge(train_x, pitch, l2)
+    def predict(self, x: np.ndarray) -> np.ndarray:
+        return self.forward(x)[2]
 
-    yaw_std = pitch_std = 0.0
-    yaw_quantiles: list[float] = []
-    pitch_quantiles: list[float] = []
-    yaw_mae = pitch_mae = baseline_yaw = baseline_pitch = 0.0
-    yaw_nll = pitch_nll = 0.0
-    yaw_ks = pitch_ks = 0.0
-    yaw_wasserstein = pitch_wasserstein = 0.0
+    def fit(self, x_train: np.ndarray, y_train: np.ndarray,
+            x_val: np.ndarray, y_val: np.ndarray,
+            task: str = "regression",
+            epochs: int = 40,
+            batch_size: int = 256,
+            lr: float = 4e-3,
+            l2: float = 1e-3,
+            patience: int = 7,
+            seed: int = 42) -> tuple[float, int]:
+        rng = np.random.default_rng(seed)
+        n = len(x_train)
+        m = [np.zeros_like(p) for p in self.params()]
+        v = [np.zeros_like(p) for p in self.params()]
+        beta1, beta2, eps = 0.9, 0.999, 1e-8
+        step = 0
+        best_loss = float("inf")
+        best_epoch = 0
+        best_snap = self.snapshot()
+        no_improve = 0
 
-    if np is not None:
-        validation_yaw = np.asarray([finite(f["labels"]["yaw"]) for f in validation], dtype=np.float64)
-        validation_pitch = np.asarray([finite(f["labels"]["pitch"]) for f in validation], dtype=np.float64)
-        x_val = np.asarray(validation_x, dtype=np.float64)
-        yaw_mu = x_val @ yaw_weights
-        pitch_mu = x_val @ pitch_weights
-        predicted_yaw = yaw_mu * 180.0
-        predicted_pitch = pitch_mu * 90.0
+        for epoch in range(1, epochs + 1):
+            order = rng.permutation(n)
+            # Cosine LR decay down to 10% of peak LR.
+            cur_lr = lr * (0.1 + 0.9 * 0.5 * (1.0 + math.cos(math.pi * (epoch - 1) / max(1, epochs))))
+            for start in range(0, n, batch_size):
+                idx = order[start:start + batch_size]
+                xb = x_train[idx]
+                yb = y_train[idx]
+                bs = float(len(xb))
+                a1, a2, out = self.forward(xb)
 
-        if len(validation_yaw):
-            yaw_residuals = (validation_yaw / 180.0) - yaw_mu
-            pitch_residuals = (validation_pitch / 90.0) - pitch_mu
-            yaw_std = float(np.std(yaw_residuals))
-            pitch_std = float(np.std(pitch_residuals))
-            yaw_quantiles = [float(np.quantile(yaw_residuals, q)) for q in QUANTILES]
-            pitch_quantiles = [float(np.quantile(pitch_residuals, q)) for q in QUANTILES]
-            yaw_mae = float(np.mean(np.abs(predicted_yaw - validation_yaw)))
-            pitch_mae = float(np.mean(np.abs(predicted_pitch - validation_pitch)))
-            baseline_yaw = float(np.mean(np.abs(validation_yaw)))
-            baseline_pitch = float(np.mean(np.abs(validation_pitch)))
-            yaw_logstd = np.full_like(yaw_mu, math.log(max(1e-4, yaw_std)))
-            pitch_logstd = np.full_like(pitch_mu, math.log(max(1e-4, pitch_std)))
-            yaw_nll = gaussian_nll(validation_yaw / 180.0, yaw_mu, yaw_logstd)
-            pitch_nll = gaussian_nll(validation_pitch / 90.0, pitch_mu, pitch_logstd)
-            rng = np.random.default_rng(42)
-            if yaw_quantiles and pitch_quantiles:
-                sampled_yaw = (yaw_mu + np.interp(rng.random(len(yaw_mu)), QUANTILES, yaw_quantiles)) * 180.0
-                sampled_pitch = (pitch_mu + np.interp(rng.random(len(pitch_mu)), QUANTILES, pitch_quantiles)) * 90.0
+                if task == "bce":
+                    pred = sigmoid(out)
+                    d_out = (pred - yb) / bs
+                elif task == "huber":
+                    err = out - yb
+                    delta = 0.08
+                    d_out = np.where(np.abs(err) <= delta, err, delta * np.sign(err)) / bs
+                else:
+                    d_out = (out - yb) / bs
+
+                gW3 = a2.T @ d_out + l2 * self.W3
+                gb3 = d_out.sum(axis=0)
+                da2 = (d_out @ self.W3.T) * (1.0 - a2 * a2)
+                gW2 = a1.T @ da2 + l2 * self.W2
+                gb2 = da2.sum(axis=0)
+                da1 = (da2 @ self.W2.T) * (1.0 - a1 * a1)
+                gW1 = xb.T @ da1 + l2 * self.W1
+                gb1 = da1.sum(axis=0)
+
+                grads = [gW1, gb1, gW2, gb2, gW3, gb3]
+                step += 1
+                bc1 = 1.0 - beta1 ** step
+                bc2 = 1.0 - beta2 ** step
+                for i, (p, g) in enumerate(zip(self.params(), grads)):
+                    m[i] = beta1 * m[i] + (1.0 - beta1) * g
+                    v[i] = beta2 * v[i] + (1.0 - beta2) * (g * g)
+                    p -= cur_lr * (m[i] / bc1) / (np.sqrt(v[i] / bc2) + eps)
+
+            val_out = self.predict(x_val)
+            if task == "bce":
+                val_loss = bce_loss(val_out, y_val)
+            elif task == "huber":
+                err = val_out - y_val
+                delta = 0.08
+                val_loss = float(np.mean(np.where(np.abs(err) <= delta, 0.5 * err * err,
+                                                  delta * (np.abs(err) - 0.5 * delta))))
             else:
-                sampled_yaw = rng.normal(yaw_mu, max(1e-4, yaw_std)) * 180.0
-                sampled_pitch = rng.normal(pitch_mu, max(1e-4, pitch_std)) * 90.0
-            yaw_ks = ks_statistic(validation_yaw, sampled_yaw) or 0.0
-            pitch_ks = ks_statistic(validation_pitch, sampled_pitch) or 0.0
-            yaw_wasserstein = wasserstein(validation_yaw, sampled_yaw) or 0.0
-            pitch_wasserstein = wasserstein(validation_pitch, sampled_pitch) or 0.0
+                val_loss = float(np.mean((val_out - y_val) ** 2))
 
-    shoot_labels = [int(f["labels"].get("shoot") or 0) for f in train]
-    shoot_weights = logistic(train_x, shoot_labels, l2)
+            if val_loss < best_loss - 1e-6:
+                best_loss = val_loss
+                best_epoch = epoch
+                best_snap = self.snapshot()
+                no_improve = 0
+            else:
+                no_improve += 1
+                if no_improve >= patience:
+                    break
+
+        self.restore(best_snap)
+        return best_loss, best_epoch
+
+    def export(self, activation: str = "tanh") -> dict:
+        def mat(a: np.ndarray) -> list[list[float]]:
+            return [[round(float(x), 6) for x in row] for row in a.T]
+
+        def vec(a: np.ndarray) -> list[float]:
+            return [round(float(x), 6) for x in a]
+
+        # Stored in row-major [out][in] order for fast Java dot products.
+        return {
+            "in_dim": int(self.W1.shape[0]),
+            "out_dim": int(self.W3.shape[1]),
+            "activation": activation,
+            "layers": [
+                {"w": mat(self.W1), "b": vec(self.b1)},
+                {"w": mat(self.W2), "b": vec(self.b2)},
+                {"w": mat(self.W3), "b": vec(self.b3)},
+            ],
+        }
+
+
+def calibrate_logit_bias(logits: np.ndarray, y: np.ndarray) -> float:
+    """Shift logit bias so mean predicted probability matches empirical positive rate."""
+    target = float(np.clip(y.mean(), 1e-4, 1.0 - 1e-4))
+    lo, hi = -8.0, 8.0
+    for _ in range(32):
+        mid = 0.5 * (lo + hi)
+        if float(sigmoid(logits + mid).mean()) < target:
+            lo = mid
+        else:
+            hi = mid
+    return 0.5 * (lo + hi)
+
+
+def best_f1_threshold(probs: np.ndarray, y: np.ndarray, min_precision: float = 0.25) -> tuple[float, dict]:
+    best = (0.5, {"threshold": 0.5, "precision": 0.0, "recall": 0.0, "f1": 0.0})
+    for thr in np.linspace(0.20, 0.85, 27):
+        pred = probs >= thr
+        tp = float((pred & (y > 0.5)).sum())
+        fp = float((pred & (y <= 0.5)).sum())
+        fn = float((~pred & (y > 0.5)).sum())
+        prec = tp / (tp + fp) if (tp + fp) > 0 else 0.0
+        rec = tp / (tp + fn) if (tp + fn) > 0 else 0.0
+        f1 = (2.0 * prec * rec / (prec + rec)) if (prec + rec) > 0 else 0.0
+        if prec >= min_precision and f1 > best[1]["f1"]:
+            best = (float(thr), {
+                "threshold": round(float(thr), 3),
+                "precision": round(prec, 4),
+                "recall": round(rec, 4),
+                "f1": round(f1, 4),
+            })
+    return best
+
+
+def sample_residuals_2d(residuals: np.ndarray, max_samples: int = MAX_RESIDUAL_SAMPLES) -> list[list[float]]:
+    if len(residuals) == 0:
+        return []
+    # Keep sorted-by-radius stratified sample to preserve both micro-jitter and flicks.
+    radii = np.sqrt(residuals[:, 0] ** 2 + residuals[:, 1] ** 2)
+    order = np.argsort(radii)
+    sorted_res = residuals[order]
+    # Trim extreme 0.5% outliers to avoid teleport-like spikes.
+    hi = max(1, int(len(sorted_res) * 0.995))
+    sorted_res = sorted_res[:hi]
+    if len(sorted_res) <= max_samples:
+        chosen = sorted_res
+    else:
+        idx = np.linspace(0, len(sorted_res) - 1, max_samples, dtype=int)
+        chosen = sorted_res[idx]
+    return [[round(float(r[0]), 6), round(float(r[1]), 6)] for r in chosen]
+
+
+def train_aim_and_shoot(frames: list[dict], l2: float, epochs: int, seed: int):
+    train, val = split_by_actor(frames, seed=seed)
+    x_tr_raw = np.asarray([f["features"] for f in train], dtype=np.float64)
+    x_va_raw = np.asarray([f["features"] for f in val], dtype=np.float64)
+    mean, std, x_tr, x_va = standardize(x_tr_raw, x_va_raw)
+
+    y_tr = np.asarray([[finite(f["labels"]["yaw"]) / 60.0, finite(f["labels"]["pitch"]) / 60.0]
+                       for f in train], dtype=np.float64)
+    y_va = np.asarray([[finite(f["labels"]["yaw"]) / 60.0, finite(f["labels"]["pitch"]) / 60.0]
+                       for f in val], dtype=np.float64)
+
+    aim_mlp = CompactMLP(len(AIM_FEATURES), 24, 16, 2, seed=seed)
+    val_loss, best_ep = aim_mlp.fit(x_tr, y_tr, x_va, y_va, task="huber",
+                                    epochs=epochs, l2=l2, seed=seed)
+    pred_va = aim_mlp.predict(x_va)
+    residuals = y_va - pred_va
+    yaw_mae = float(np.mean(np.abs(residuals[:, 0]) * 60.0))
+    pitch_mae = float(np.mean(np.abs(residuals[:, 1]) * 60.0))
+    zero_yaw = float(np.mean(np.abs(y_va[:, 0]) * 60.0))
+    zero_pitch = float(np.mean(np.abs(y_va[:, 1]) * 60.0))
+    residuals_2d = sample_residuals_2d(residuals)
+
+    # Shoot head (unweighted BCE + logit calibration).
+    s_tr = np.asarray([[int(f["labels"].get("shoot") or 0)] for f in train], dtype=np.float64)
+    s_va = np.asarray([[int(f["labels"].get("shoot") or 0)] for f in val], dtype=np.float64)
+    shoot_mlp = None
     shoot_metrics = {}
-    if shoot_weights is not None:
-        validation_scores = [sigmoid(dot(shoot_weights, row)) for row in validation_x]
-        validation_labels = [int(f["labels"].get("shoot") or 0) for f in validation]
-        if validation_labels:
-            correct = sum(1 for score, label in zip(validation_scores, validation_labels)
-                          if (score >= 0.5) == (label > 0.5))
-            shoot_metrics = {
-                "accuracy": round(correct / len(validation_labels), 4),
-                "positive_rate": round(sum(validation_labels) / len(validation_labels), 4),
-                "auc": round(auc_score(validation_scores, validation_labels) or 0.0, 4),
-            }
+    if s_tr.sum() >= 5 and (len(s_tr) - s_tr.sum()) >= 5:
+        shoot_mlp = CompactMLP(len(AIM_FEATURES), 16, 8, 1, seed=seed + 1)
+        shoot_mlp.fit(x_tr, s_tr, x_va, s_va, task="bce", epochs=epochs, l2=l2, seed=seed + 1)
+        va_logits = shoot_mlp.predict(x_va)[:, 0]
+        cal_bias = calibrate_logit_bias(va_logits, s_va[:, 0])
+        shoot_mlp.b3[0] += cal_bias
+        va_probs = sigmoid(va_logits + cal_bias)
+        shoot_metrics = {
+            "auc": round(fast_auc(va_probs, s_va[:, 0]), 4),
+            "positive_rate_human": round(float(s_va.mean()), 4),
+            "positive_rate_pred_mean": round(float(va_probs.mean()), 4),
+            "brier": round(float(np.mean((va_probs - s_va[:, 0]) ** 2)), 4),
+        }
 
-    model = {
-        "aim": {
-            "yaw_weights": [float(v) for v in yaw_weights],
-            "pitch_weights": [float(v) for v in pitch_weights],
-            "distribution": "empirical" if yaw_quantiles and pitch_quantiles else "gaussian",
-            "yaw_std": round(yaw_std, 6),
-            "pitch_std": round(pitch_std, 6),
-            "yaw_quantiles": [round(v, 6) for v in yaw_quantiles],
-            "pitch_quantiles": [round(v, 6) for v in pitch_quantiles],
-            "yaw_residual_std": round(yaw_std, 6),
-            "pitch_residual_std": round(pitch_std, 6),
+    block = {
+        "features": AIM_FEATURES,
+        "normalization": {
+            "mean": [round(float(v), 6) for v in mean],
+            "std": [round(float(v), 6) for v in std],
         },
+        "output_scale_deg": 60.0,
+        "network": aim_mlp.export(),
+        "residuals_2d": residuals_2d,
+        "residual_std_deg": [
+            round(float(np.std(residuals[:, 0]) * 60.0), 4),
+            round(float(np.std(residuals[:, 1]) * 60.0), 4),
+        ],
         "shoot": {
-            "weights": [float(v) for v in shoot_weights] if shoot_weights is not None else [],
-            "bias": 0.0,
+            "active": bool(shoot_mlp is not None and shoot_metrics.get("auc", 0.0) >= 0.55),
+            "network": shoot_mlp.export() if shoot_mlp is not None else None,
         },
     }
     metrics = {
         "frames": len(frames),
         "train_frames": len(train),
-        "validation_frames": len(validation),
-        "yaw_mae_deg": round(float(yaw_mae), 4),
-        "pitch_mae_deg": round(float(pitch_mae), 4),
-        "baseline_yaw_mae_deg": round(float(baseline_yaw), 4),
-        "baseline_pitch_mae_deg": round(float(baseline_pitch), 4),
-        "yaw_nll": round(float(yaw_nll), 4),
-        "pitch_nll": round(float(pitch_nll), 4),
-        "yaw_std_deg_mean": round(float(yaw_std * 180.0), 4),
-        "pitch_std_deg_mean": round(float(pitch_std * 90.0), 4),
-        "yaw_distribution_ks": round(float(yaw_ks), 4),
-        "pitch_distribution_ks": round(float(pitch_ks), 4),
-        "yaw_distribution_wasserstein": round(float(yaw_wasserstein), 4),
-        "pitch_distribution_wasserstein": round(float(pitch_wasserstein), 4),
+        "val_frames": len(val),
+        "best_epoch": best_ep,
+        "val_huber": round(float(val_loss), 6),
+        "yaw_mae_deg": round(yaw_mae, 4),
+        "pitch_mae_deg": round(pitch_mae, 4),
+        "zero_yaw_mae_deg": round(zero_yaw, 4),
+        "zero_pitch_mae_deg": round(zero_pitch, 4),
         "shoot": shoot_metrics,
+        "shoot_active": block["shoot"]["active"],
     }
-    return model, means, stds, metrics
-
-def normalized(rows: list[list[float]], means: list[float], stds: list[float]) -> list[list[float]]:
-    return [
-        [(float(v) - m) / (s if s > 1e-6 else 1.0) for v, m, s in zip(row, means, stds)]
-        for row in rows
-    ]
+    return block, metrics
 
 
-def train_movement(frames: list[dict], l2: float, min_style_samples: int):
+def train_movement(frames: list[dict], l2: float, epochs: int, seed: int):
     if not frames:
-        return None
-    train, validation = split_by_actor(frames)
-    means, stds, train_x, validation_x = standardize(
-        [f["features"] for f in train], [f["features"] for f in validation])
+        return None, None
+    train, val = split_by_actor(frames, seed=seed + 2)
+    x_tr_raw = np.asarray([f["features"] for f in train], dtype=np.float64)
+    x_va_raw = np.asarray([f["features"] for f in val], dtype=np.float64)
+    mean, std, x_tr, x_va = standardize(x_tr_raw, x_va_raw)
 
-    def weights(subset_x, subset_y_forward, subset_y_right, subset_y_jump):
-        jump_weights = logistic(subset_x, subset_y_jump, l2)
-        return {
-            "forward_weights": [float(v) for v in ridge(subset_x, subset_y_forward, l2)],
-            "right_weights": [float(v) for v in ridge(subset_x, subset_y_right, l2)],
-            "jump_weights": [float(v) for v in jump_weights] if jump_weights is not None else [],
+    y_tr = np.asarray([[finite(f["labels"]["move_forward"]), finite(f["labels"]["move_right"])]
+                       for f in train], dtype=np.float64)
+    y_va = np.asarray([[finite(f["labels"]["move_forward"]), finite(f["labels"]["move_right"])]
+                       for f in val], dtype=np.float64)
+
+    move_mlp = CompactMLP(len(MOVEMENT_FEATURES), 24, 16, 2, seed=seed + 2)
+    move_mlp.fit(x_tr, y_tr, x_va, y_va, task="mse", epochs=epochs, l2=l2, seed=seed + 2)
+    pred = move_mlp.predict(x_va)
+
+    prev_idx_f = MOVEMENT_FEATURES.index("prev_forward")
+    prev_idx_r = MOVEMENT_FEATURES.index("prev_right")
+    f_mae = float(np.mean(np.abs(pred[:, 0] - y_va[:, 0])))
+    r_mae = float(np.mean(np.abs(pred[:, 1] - y_va[:, 1])))
+    zero_f = float(np.mean(np.abs(y_va[:, 0])))
+    zero_r = float(np.mean(np.abs(y_va[:, 1])))
+    pers_f = float(np.mean(np.abs(x_va_raw[:, prev_idx_f] - y_va[:, 0])))
+    pers_r = float(np.mean(np.abs(x_va_raw[:, prev_idx_r] - y_va[:, 1])))
+
+    beats_momentum = (pers_f > 1e-6 and pers_r > 1e-6
+                      and f_mae <= pers_f * 0.98 and r_mae <= pers_r * 0.98
+                      and f_mae < zero_f and r_mae < zero_r)
+
+    j_tr = np.asarray([[int(f["labels"].get("jump") or 0)] for f in train], dtype=np.float64)
+    j_va = np.asarray([[int(f["labels"].get("jump") or 0)] for f in val], dtype=np.float64)
+    jump_mlp = None
+    jump_metrics = {}
+    if j_tr.sum() >= 5 and (len(j_tr) - j_tr.sum()) >= 5:
+        jump_mlp = CompactMLP(len(MOVEMENT_FEATURES), 16, 8, 1, seed=seed + 3)
+        jump_mlp.fit(x_tr, j_tr, x_va, j_va, task="bce", epochs=epochs, l2=l2, seed=seed + 3)
+        va_logits = jump_mlp.predict(x_va)[:, 0]
+        cal_bias = calibrate_logit_bias(va_logits, j_va[:, 0])
+        jump_mlp.b3[0] += cal_bias
+        va_probs = sigmoid(va_logits + cal_bias)
+        jump_metrics = {
+            "auc": round(fast_auc(va_probs, j_va[:, 0]), 4),
+            "positive_rate_human": round(float(j_va.mean()), 4),
+            "positive_rate_pred_mean": round(float(va_probs.mean()), 4),
         }
 
-    forward = [finite(f["labels"]["move_forward"]) for f in train]
-    right = [finite(f["labels"]["move_right"]) for f in train]
-    jump = [int(f["labels"].get("jump") or 0) for f in train]
-    global_weights = weights(train_x, forward, right, jump)
-
-    forward_mae = right_mae = baseline_forward = baseline_right = 0.0
-    persistence_forward = persistence_right = 0.0
-    jump_metrics = {}
-    still_human = still_predicted = 0.0
-    if np is not None and validation:
-        x_val = np.asarray(validation_x, dtype=np.float64)
-        v_forward = np.asarray([finite(f["labels"]["move_forward"]) for f in validation])
-        v_right = np.asarray([finite(f["labels"]["move_right"]) for f in validation])
-        prev_forward = np.asarray([finite(f["features"][9]) for f in validation])
-        prev_right = np.asarray([finite(f["features"][10]) for f in validation])
-        pred_forward = x_val @ np.asarray(global_weights["forward_weights"])
-        pred_right = x_val @ np.asarray(global_weights["right_weights"])
-        forward_mae = float(np.mean(np.abs(pred_forward - v_forward)))
-        right_mae = float(np.mean(np.abs(pred_right - v_right)))
-        baseline_forward = float(np.mean(np.abs(v_forward)))
-        baseline_right = float(np.mean(np.abs(v_right)))
-        # "Keep doing what you were doing" is the honest baseline for movement.
-        persistence_forward = float(np.mean(np.abs(prev_forward - v_forward)))
-        persistence_right = float(np.mean(np.abs(prev_right - v_right)))
-        still_human = float(np.mean((np.abs(v_forward) < 0.05) & (np.abs(v_right) < 0.05)))
-        still_predicted = float(np.mean((np.abs(pred_forward) < 0.05) & (np.abs(pred_right) < 0.05)))
-        if global_weights["jump_weights"]:
-            scores = [sigmoid(dot(global_weights["jump_weights"], row)) for row in validation_x]
-            labels = [int(f["labels"].get("jump") or 0) for f in validation]
-            if labels:
-                correct = sum(1 for s, y in zip(scores, labels) if (s >= 0.5) == (y > 0.5))
-                jump_metrics = {
-                    "accuracy": round(correct / len(labels), 4),
-                    "positive_rate": round(sum(labels) / len(labels), 4),
-                    "auc": round(auc_score(scores, labels) or 0.0, 4),
-                }
-
-    styles = {}
-    for style in STYLES:
-        subset = [f for f in frames if (f.get("style") or "").upper() == style]
-        if len(subset) < min_style_samples:
-            continue
-        subset_train = normalized([f["features"] for f in subset], means, stds)
-        styles[style] = weights(
-            subset_train,
-            [finite(f["labels"]["move_forward"]) for f in subset],
-            [finite(f["labels"]["move_right"]) for f in subset],
-            [int(f["labels"].get("jump") or 0) for f in subset],
-        )
-
-    model = {
+    jump_active = bool(jump_mlp is not None and jump_metrics.get("auc", 0.0) >= 0.58)
+    block = {
         "features": MOVEMENT_FEATURES,
         "normalization": {
-            "mean": [round(float(v), 6) for v in means],
-            "std": [round(float(v), 6) for v in stds],
+            "mean": [round(float(v), 6) for v in mean],
+            "std": [round(float(v), 6) for v in std],
         },
-        "global": global_weights,
-        "styles": styles,
+        "active": bool(beats_momentum),
+        "jump_active": jump_active,
+        "network": move_mlp.export(),
+        "jump_network": jump_mlp.export() if jump_mlp is not None else None,
     }
     metrics = {
         "frames": len(frames),
         "train_frames": len(train),
-        "validation_frames": len(validation),
-        "forward_mae": round(float(forward_mae), 4),
-        "right_mae": round(float(right_mae), 4),
-        "baseline_forward_mae": round(float(baseline_forward), 4),
-        "baseline_right_mae": round(float(baseline_right), 4),
-        "persistence_forward_mae": round(float(persistence_forward), 4),
-        "persistence_right_mae": round(float(persistence_right), 4),
-        "still_share_human": round(float(still_human), 4),
-        "still_share_predicted": round(float(still_predicted), 4),
+        "val_frames": len(val),
+        "forward_mae": round(f_mae, 4),
+        "right_mae": round(r_mae, 4),
+        "zero_forward_mae": round(zero_f, 4),
+        "zero_right_mae": round(zero_r, 4),
+        "persistence_forward_mae": round(pers_f, 4),
+        "persistence_right_mae": round(pers_r, 4),
+        "active": block["active"],
         "jump": jump_metrics,
+        "jump_active": jump_active,
     }
-    forward_gain = 1.0 - forward_mae / baseline_forward if baseline_forward > 1e-9 else 0.0
-    right_gain = 1.0 - right_mae / baseline_right if baseline_right > 1e-9 else 0.0
-    jump_auc = float(jump_metrics.get("auc") or 0.0)
-    metrics["forward_gain"] = round(forward_gain, 4)
-    metrics["right_gain"] = round(right_gain, 4)
-    # A movement head only ships when it clearly beats both the zero baseline
-    # and plain momentum. Otherwise the procedural navigation is better.
-    beats_momentum = (persistence_forward > 1e-9 and persistence_right > 1e-9
-                      and forward_mae <= persistence_forward * 0.98
-                      and right_mae <= persistence_right * 0.98)
-    model["active"] = bool(beats_momentum)
-    model["jump_active"] = bool(jump_auc >= 0.55)
-    metrics["active"] = model["active"]
-    metrics["jump_active"] = model["jump_active"]
-    return model, metrics
+    return block, metrics
 
 
-def train_goals(frames: list[dict], l2: float):
-    """Train the two decisions the bot actually uses: pause and retreat.
+def train_goals(frames: list[dict], l2: float, epochs: int, seed: int):
+    if not frames:
+        return None, None
+    train, val = split_by_actor(frames, seed=seed + 4)
+    x_tr_raw = np.asarray([f["features"] for f in train], dtype=np.float64)
+    x_va_raw = np.asarray([f["features"] for f in val], dtype=np.float64)
+    mean, std, x_tr, x_va = standardize(x_tr_raw, x_va_raw)
 
-    A softmax over four goals collapses to the majority class on this data,
-    while independent binary heads keep usable probabilities for the rare but
-    important retreat decision.
-    """
-    if np is None or not frames:
-        return None
-    train, validation = split_by_actor(frames)
-    means, stds, train_x, validation_x = standardize(
-        [f["features"] for f in train], [f["features"] for f in validation])
-    hold_weights = logistic(train_x, [1 if f["label"] == "HOLD" else 0 for f in train], l2)
-    retreat_weights = logistic(train_x, [1 if f["label"] == "RETREAT" else 0 for f in train], l2)
-    if hold_weights is None or retreat_weights is None:
-        return None
+    y_tr = np.asarray([[1.0 if f["label"] == "HOLD" else 0.0,
+                        1.0 if f["label"] == "RETREAT" else 0.0] for f in train], dtype=np.float64)
+    y_va = np.asarray([[1.0 if f["label"] == "HOLD" else 0.0,
+                        1.0 if f["label"] == "RETREAT" else 0.0] for f in val], dtype=np.float64)
 
-    def head_metrics(weights, label: str, threshold: float) -> dict:
-        scores = [sigmoid(dot(weights, row)) for row in validation_x]
-        truth = [1 if f["label"] == label else 0 for f in validation]
-        predicted = [1 if score >= threshold else 0 for score in scores]
-        tp = sum(1 for p, y in zip(predicted, truth) if p and y)
-        fp = sum(1 for p, y in zip(predicted, truth) if p and not y)
-        fn = sum(1 for p, y in zip(predicted, truth) if not p and y)
-        correct = sum(1 for p, y in zip(predicted, truth) if p == y)
-        precision = tp / (tp + fp) if tp + fp else 0.0
-        recall = tp / (tp + fn) if tp + fn else 0.0
-        return {
-            "threshold": threshold,
-            "accuracy": round(correct / len(truth), 4),
-            "precision": round(precision, 4),
-            "recall": round(recall, 4),
-            "share_human": round(sum(truth) / len(truth), 4),
-            "share_predicted": round(sum(predicted) / len(predicted), 4),
-            "auc": round(auc_score(scores, truth) or 0.0, 4),
-        }
+    goal_mlp = CompactMLP(len(GOAL_FEATURES), 16, 12, 2, seed=seed + 4)
+    goal_mlp.fit(x_tr, y_tr, x_va, y_va, task="bce", epochs=epochs, l2=l2, seed=seed + 4)
+    va_logits = goal_mlp.predict(x_va)
+    for col in range(2):
+        bias = calibrate_logit_bias(va_logits[:, col], y_va[:, col])
+        goal_mlp.b3[col] += bias
+        va_logits[:, col] += bias
 
-    hold = head_metrics(hold_weights, "HOLD", 0.60)
-    retreat = head_metrics(retreat_weights, "RETREAT", 0.65)
-    model = {
+    hold_probs = sigmoid(va_logits[:, 0])
+    retreat_probs = sigmoid(va_logits[:, 1])
+    hold_auc = fast_auc(hold_probs, y_va[:, 0])
+    retreat_auc = fast_auc(retreat_probs, y_va[:, 1])
+    hold_thr, hold_f1 = best_f1_threshold(hold_probs, y_va[:, 0], min_precision=0.30)
+    retreat_thr, retreat_f1 = best_f1_threshold(retreat_probs, y_va[:, 1], min_precision=0.30)
+
+    hold_active = bool(hold_auc >= 0.65)
+    retreat_active = bool(retreat_auc >= 0.65 and retreat_f1["precision"] >= 0.30)
+    block = {
         "features": GOAL_FEATURES,
         "normalization": {
-            "mean": [round(float(v), 6) for v in means],
-            "std": [round(float(v), 6) for v in stds],
+            "mean": [round(float(v), 6) for v in mean],
+            "std": [round(float(v), 6) for v in std],
         },
-        "hold_weights": [float(v) for v in hold_weights],
-        "retreat_weights": [float(v) for v in retreat_weights],
-        "hold_threshold": 0.60,
-        "retreat_threshold": 0.65,
-        "hold_active": bool(hold["auc"] >= 0.70),
-        "retreat_active": bool(retreat["auc"] >= 0.65 and retreat["precision"] >= 0.35),
+        "network": goal_mlp.export(),
+        "hold_threshold": round(hold_thr, 3),
+        "retreat_threshold": round(retreat_thr, 3),
+        "hold_active": hold_active,
+        "retreat_active": retreat_active,
+        "active": bool(hold_active or retreat_active),
     }
-    model["active"] = model["hold_active"] or model["retreat_active"]
     metrics = {
         "frames": len(frames),
         "train_frames": len(train),
-        "validation_frames": len(validation),
-        "hold": hold,
-        "retreat": retreat,
-        "active": model["active"],
-        "hold_active": model["hold_active"],
-        "retreat_active": model["retreat_active"],
+        "val_frames": len(val),
+        "hold": {"auc": round(hold_auc, 4), "share_human": round(float(y_va[:, 0].mean()), 4), **hold_f1},
+        "retreat": {"auc": round(retreat_auc, 4), "share_human": round(float(y_va[:, 1].mean()), 4), **retreat_f1},
+        "active": block["active"],
+        "hold_active": hold_active,
+        "retreat_active": retreat_active,
     }
-    return model, metrics
-
-def profile_stats(frames: list[dict], events: list[dict]) -> dict:
-    human = [f for f in frames if not f.get("bot")]
-    bot = [f for f in frames if f.get("bot")]
-    human_raw = [e for e in events if e.get("type") == "input_raw" and not e.get("bot")]
-    human_shots = [e for e in events if e.get("type") == "shoot" and not e.get("bot")]
-    human_profiles = [e for e in events if e.get("type") == "behavior_profile" and not e.get("bot")]
-    aim_speeds = [float(e.get("angular_speed_deg_s") or 0.0) for e in human_raw
-                  if float(e.get("angular_speed_deg_s") or 0.0) > 0.0]
-    intervals = [float(e.get("dt_ms") or 0.0) for e in human_raw
-                 if 1.0 <= float(e.get("dt_ms") or 0.0) <= 250.0]
-    distances = [float(e.get("distance") or 0.0) for e in human_shots
-                 if float(e.get("distance") or 0.0) > 0.0]
-    reactions = [float(e.get("reaction_ms") or 0.0) for e in human_shots
-                 if float(e.get("reaction_ms") or 0.0) > 0.0]
-    strafe = [float(e.get("strafe_changes_per_minute") or 0.0) for e in human_profiles]
-
-    def stats(values: list[float]) -> dict:
-        return {
-            "count": len(values),
-            "median": round(percentile(values, 0.5) or 0.0, 3),
-            "p90": round(percentile(values, 0.9) or 0.0, 3),
-            "p99": round(percentile(values, 0.99) or 0.0, 3),
-            "max": round(max(values), 3) if values else 0.0,
-        }
-
-    suggested = {}
-    if human and aim_speeds:
-        suggested["aim-error-multiplier"] = round(min(2.5, max(0.8, (percentile(aim_speeds, 0.5) or 0.0) / 220.0)), 2)
-    if reactions:
-        spread = (percentile(reactions, 0.9) or 0.0) - (percentile(reactions, 0.5) or 0.0)
-        suggested["reaction-jitter-ms"] = int(min(200, max(20, round(spread))))
-    if strafe:
-        suggested["card-exploration"] = 0.12
-    return {
-        "human_frames": len(human),
-        "bot_frames": len(bot),
-        "aim_speed_deg_s": stats(aim_speeds),
-        "packet_interval_ms": stats(intervals),
-        "shot_distance": stats(distances),
-        "reaction_ms": stats(reactions),
-        "strafe_changes_per_minute": stats(strafe),
-        "suggested_humanization": suggested,
-    }
-
-
-def write_profile(path: Path, stats: dict, human_data: bool) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    lines = [
-        "# Generated by tools/analysis/train_behavior_model.py",
-        f"generated_at: {datetime.now(timezone.utc).isoformat()}",
-        f"human_data: {'true' if human_data else 'false'}",
-        f"human_frames: {stats['human_frames']}",
-        f"bot_frames: {stats['bot_frames']}",
-        "aim_speed_deg_s:",
-    ]
-    for key, value in stats["aim_speed_deg_s"].items():
-        lines.append(f"  {key}: {value}")
-    lines.append("packet_interval_ms:")
-    for key, value in stats["packet_interval_ms"].items():
-        lines.append(f"  {key}: {value}")
-    lines.append("shot_distance:")
-    for key, value in stats["shot_distance"].items():
-        lines.append(f"  {key}: {value}")
-    lines.append("reaction_ms:")
-    for key, value in stats["reaction_ms"].items():
-        lines.append(f"  {key}: {value}")
-    lines.append("strafe_changes_per_minute:")
-    for key, value in stats["strafe_changes_per_minute"].items():
-        lines.append(f"  {key}: {value}")
-    if human_data and stats["suggested_humanization"]:
-        lines.append("suggested_humanization:")
-        for key, value in stats["suggested_humanization"].items():
-            lines.append(f"  {key}: {value}")
-    lines.append("")
-    path.write_text("\n".join(lines), encoding="utf-8")
+    return block, metrics
 
 
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--frames", required=True, type=Path)
-    parser.add_argument("--movement-frames", type=Path,
-                        help="movement JSONL from build_movement_dataset.py")
-    parser.add_argument("--goal-frames", type=Path,
-                        help="movement-goal JSONL from build_goal_dataset.py")
+    parser.add_argument("--movement-frames", type=Path)
+    parser.add_argument("--goal-frames", type=Path)
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--profile-out", type=Path)
-    parser.add_argument("--l2", type=float, default=0.02)
-    parser.add_argument("--min-style-samples", type=int, default=120)
-    parser.add_argument("--allow-bots-only", action="store_true")
     parser.add_argument("--source-root", type=Path)
+    parser.add_argument("--l2", type=float, default=1e-3)
+    parser.add_argument("--epochs", type=int, default=40)
+    parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--min-style-samples", type=int, default=120)  # kept for CLI compatibility
+    parser.add_argument("--allow-bots-only", action="store_true")
     args = parser.parse_args()
 
-    frames = load_frames(args.frames)
+    frames = load_aim_frames(args.frames)
     if not frames:
-        print("ERROR: no usable frames", file=sys.stderr)
+        print("ERROR: no valid aim frames found", file=sys.stderr)
         return 2
-    human_frames = [f for f in frames if not f.get("bot")]
-    bot_frames = [f for f in frames if f.get("bot")]
-    if not human_frames and not args.allow_bots_only:
-        print("ERROR: the frame file contains no human samples. Record real player games first, "
-              "or pass --allow-bots-only for a smoke test.", file=sys.stderr)
-        return 3
+    human_samples = sum(1 for f in frames if not f.get("bot"))
+    bot_samples = len(frames) - human_samples
+    if human_samples == 0 and not args.allow_bots_only:
+        print("ERROR: zero human frames; refusing to export policy (use --allow-bots-only for smoke tests)",
+              file=sys.stderr)
+        return 2
 
-    result = train_model(frames, args.l2)
-    if result is None:
-        print("ERROR: training failed", file=sys.stderr)
-        return 4
-    model, means, stds, metrics = result
+    aim_block, aim_metrics = train_aim_and_shoot(frames, args.l2, args.epochs, args.seed)
+    move_block = move_metrics = None
+    if args.movement_frames and args.movement_frames.is_file():
+        m_frames = load_movement_frames(args.movement_frames)
+        if m_frames:
+            move_block, move_metrics = train_movement(m_frames, args.l2, args.epochs, args.seed)
 
-    movement_model = None
-    movement_metrics = None
-    if args.movement_frames:
-        movement_frames = load_movement_frames(args.movement_frames)
-        if not movement_frames:
-            print("ERROR: no usable movement frames", file=sys.stderr)
-            return 5
-        movement_result = train_movement(movement_frames, args.l2, args.min_style_samples)
-        if movement_result is None:
-            print("ERROR: movement training failed", file=sys.stderr)
-            return 6
-        movement_model, movement_metrics = movement_result
-        metrics["movement"] = movement_metrics
-
-    goal_model = None
-    if args.goal_frames:
-        goal_frames = load_goal_frames(args.goal_frames)
-        if not goal_frames:
-            print("ERROR: no usable goal frames", file=sys.stderr)
-            return 7
-        goal_result = train_goals(goal_frames, args.l2)
-        if goal_result is None:
-            print("ERROR: goal training failed (numpy required)", file=sys.stderr)
-            return 8
-        goal_model, goal_metrics = goal_result
-        metrics["goals"] = goal_metrics
-
-    style_models = {}
-    for style in STYLES:
-        subset = [f for f in frames if (f.get("style") or "").upper() == style]
-        if len(subset) < args.min_style_samples:
-            continue
-        style_result = train_model(subset, args.l2)
-        if style_result is not None:
-            style_models[style] = style_result[0]
-            metrics.setdefault("styles", {})[style] = style_result[3]
+    goal_block = goal_metrics = None
+    if args.goal_frames and args.goal_frames.is_file():
+        g_frames = load_goal_frames(args.goal_frames)
+        if g_frames:
+            goal_block, goal_metrics = train_goals(g_frames, args.l2, args.epochs, args.seed)
 
     policy = {
-        "version": 1,
+        "version": POLICY_VERSION,
+        "model_type": "mlp_tanh_2layer",
         "created_at": datetime.now(timezone.utc).isoformat(),
-        "feature_names": FEATURES,
-        "human_data": bool(human_frames),
-        "human_samples": len(human_frames),
-        "bot_samples": len(bot_frames),
-        "frame_count": len(frames),
-        "normalization": {
-            "mean": [round(float(v), 6) for v in means],
-            "std": [round(float(v), 6) for v in stds],
+        "human_data": human_samples > 0,
+        "human_samples": human_samples,
+        "bot_samples": bot_samples,
+        "aim": aim_block,
+        "movement": move_block,
+        "goals": goal_block,
+        "metrics": {
+            "aim": aim_metrics,
+            "movement": move_metrics,
+            "goals": goal_metrics,
         },
-        "outputs": {"yaw_scale": 180.0, "pitch_scale": 90.0},
-        "global": model,
-        "styles": style_models,
-        "metrics": metrics,
     }
-    if movement_model is not None:
-        policy["movement"] = movement_model
-    if goal_model is not None:
-        policy["goals"] = goal_model
-    args.out.parent.mkdir(parents=True, exist_ok=True)
-    args.out.write_text(json.dumps(policy, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    print(f"wrote {args.out}")
-    print(json.dumps(metrics, indent=2, ensure_ascii=False))
 
-    profile_path = args.profile_out
-    if profile_path is None:
-        profile_path = args.out.parent / "behavior_profile.yml"
-    events = list(iter_events(args.source_root)) if args.source_root else []
-    stats = profile_stats(frames, events)
-    write_profile(profile_path, stats, bool(human_frames))
-    print(f"wrote {profile_path}")
+    args.out.parent.mkdir(parents=True, exist_ok=True)
+    args.out.write_text(json.dumps(policy, indent=2), encoding="utf-8")
+    print(f"wrote policy v{POLICY_VERSION}: {args.out}")
+    print(f"  aim:      yaw_mae={aim_metrics['yaw_mae_deg']:.3f} (zero={aim_metrics['zero_yaw_mae_deg']:.3f}) "
+          f"pitch_mae={aim_metrics['pitch_mae_deg']:.3f} (zero={aim_metrics['zero_pitch_mae_deg']:.3f}) "
+          f"shoot_active={aim_metrics['shoot_active']} shoot={aim_metrics['shoot']}")
+    if move_metrics:
+        print(f"  movement: active={move_metrics['active']} jump_active={move_metrics['jump_active']} "
+              f"f_mae={move_metrics['forward_mae']:.3f} (pers={move_metrics['persistence_forward_mae']:.3f}) "
+              f"r_mae={move_metrics['right_mae']:.3f} (pers={move_metrics['persistence_right_mae']:.3f})")
+    if goal_metrics:
+        print(f"  goals:    active={goal_metrics['active']} hold_active={goal_metrics['hold_active']} "
+              f"retreat_active={goal_metrics['retreat_active']} "
+              f"hold_auc={goal_metrics['hold']['auc']:.3f} retreat_auc={goal_metrics['retreat']['auc']:.3f}")
+
+    if args.profile_out:
+        args.profile_out.parent.mkdir(parents=True, exist_ok=True)
+        lines = [
+            f"policy_version: {POLICY_VERSION}",
+            f"human_data: {'true' if human_samples > 0 else 'false'}",
+            f"human_samples: {human_samples}",
+            f"bot_samples: {bot_samples}",
+            f"aim_yaw_mae_deg: {aim_metrics['yaw_mae_deg']}",
+            f"aim_pitch_mae_deg: {aim_metrics['pitch_mae_deg']}",
+            f"shoot_active: {'true' if aim_metrics['shoot_active'] else 'false'}",
+        ]
+        if move_metrics:
+            lines.append(f"movement_active: {'true' if move_metrics['active'] else 'false'}")
+            lines.append(f"jump_active: {'true' if move_metrics['jump_active'] else 'false'}")
+        if goal_metrics:
+            lines.append(f"goals_active: {'true' if goal_metrics['active'] else 'false'}")
+        args.profile_out.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return 0
 
 

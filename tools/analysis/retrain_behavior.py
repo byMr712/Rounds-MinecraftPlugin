@@ -32,7 +32,7 @@ def main() -> int:
     parser.add_argument("--root", required=True, type=Path,
                         help="telemetry root (record_players_gameplay_for_training_bots)")
     parser.add_argument("--out-dir", type=Path, default=Path("build"))
-    parser.add_argument("--l2", type=float, default=0.02)
+    parser.add_argument("--l2", type=float, default=0.001)
     parser.add_argument("--min-style-samples", type=int, default=120)
     parser.add_argument("--deploy", type=Path,
                         help="plugin behavior directory; the policy is copied only after validation")

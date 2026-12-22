@@ -1,21 +1,12 @@
-"""Build aligned state/action frames for offline behavior cloning.
+"""Build aligned state/action frames with temporal history for offline behavior cloning.
 
-Input is the telemetry written by the plugin. Output is one JSON object per
-frame with a fixed feature vector and the human/bot action observed at the
-same moment. This script is intentionally dependency-free.
+Extracts real human (or bot for smoke tests) frames from Rounds telemetry with:
+- Instantaneous geometry (distance, yaw/pitch error, target angular speed)
+- Short temporal history (previous yaw/pitch error and previous yaw/pitch step)
+- Combat context (on_ground, reloading, target_health_ratio, style one-hot)
 
-The key input is ``input_raw``: a packet-level look/position frame captured
-between server ticks. When it is absent (older recordings), the script falls
-back to ``look_delta``.
-
-Usage:
-  python tools/analysis/build_behavior_dataset.py \
-      --root plugins/Rounds/record_players_gameplay_for_training_bots \
-      --out behavior_frames.jsonl
-
-  # Bot-only smoke test of the pipeline (never used for a human policy):
-  python tools/analysis/build_behavior_dataset.py --root ... --out ... \
-      --include-bots --allow-bots-only
+Dropped legacy dead features ``is_bot`` and ``skill_factor`` to eliminate
+train/serve skew.
 """
 
 from __future__ import annotations
@@ -29,23 +20,25 @@ from pathlib import Path
 
 from telemetry_common import iter_events
 
-FEATURES = [
-    "bias",
+AIM_FEATURES = [
     "distance",
     "yaw_error",
     "pitch_error",
+    "prev_yaw_error",
+    "prev_pitch_error",
+    "prev_yaw_step",
+    "prev_pitch_step",
+    "abs_yaw_error",
+    "abs_pitch_error",
     "target_angular_speed",
     "target_moving",
     "on_ground",
-    "is_bot",
-    "skill_factor",
-    "current_angular_speed",
+    "reloading",
     "target_health_ratio",
     "style_aggressive_flanker",
     "style_tactical_sniper",
     "style_defensive_turtle",
     "style_erratic_brawler",
-    "abs_yaw_error",
 ]
 
 STYLES = [
@@ -73,32 +66,40 @@ def target_angular_speed(target_pos, target_velocity) -> float:
     return math.degrees(math.atan2(tangential, distance))
 
 
-def feature_vector(aim: dict, state: dict, observation: dict, style: str,
-                   is_bot: bool, skill_factor: float, current_angular: float) -> list[float]:
+def feature_vector(aim: dict, state: dict, style: str,
+                   prev_yaw_error: float, prev_pitch_error: float,
+                   prev_yaw_step: float, prev_pitch_step: float) -> list[float]:
     distance = float(aim.get("distance") or 0.0)
-    yaw_error = float(aim.get("relative_yaw") or 0.0)
-    pitch_error = float(aim.get("relative_pitch") or 0.0)
+    yaw_error = clamp(float(aim.get("relative_yaw") or 0.0) / 180.0, -2.0, 2.0)
+    pitch_error = clamp(float(aim.get("relative_pitch") or 0.0) / 90.0, -2.0, 2.0)
+    prev_ye = clamp(prev_yaw_error / 180.0, -2.0, 2.0)
+    prev_pe = clamp(prev_pitch_error / 90.0, -2.0, 2.0)
+    prev_ys = clamp(prev_yaw_step / 60.0, -1.0, 1.0)
+    prev_ps = clamp(prev_pitch_step / 60.0, -1.0, 1.0)
     angular = target_angular_speed(aim.get("target_pos"), aim.get("target_velocity"))
-    target_moving = bool(aim.get("target_moving"))
-    on_ground = bool(state.get("on_ground"))
-    health = float(aim.get("target_health_ratio") or 1.0)
+    target_moving = 1.0 if aim.get("target_moving") else 0.0
+    on_ground = 1.0 if state.get("on_ground") else 0.0
+    reloading = 1.0 if state.get("reloading") else 0.0
+    health = clamp(float(aim.get("target_health_ratio") or 1.0), 0.0, 1.0)
     style_key = (style or "").upper()
     values = [
-        1.0,
         clamp(distance / 32.0, 0.0, 4.0),
-        clamp(yaw_error / 180.0, -2.0, 2.0),
-        clamp(pitch_error / 90.0, -2.0, 2.0),
+        yaw_error,
+        pitch_error,
+        prev_ye,
+        prev_pe,
+        prev_ys,
+        prev_ps,
+        abs(yaw_error),
+        abs(pitch_error),
         clamp(angular / 180.0, 0.0, 4.0),
-        1.0 if target_moving else 0.0,
-        1.0 if on_ground else 0.0,
-        1.0 if is_bot else 0.0,
-        clamp(skill_factor, 0.0, 1.0),
-        clamp(current_angular / 180.0, 0.0, 4.0),
-        clamp(health, 0.0, 1.0),
+        target_moving,
+        on_ground,
+        reloading,
+        health,
     ]
     for key in STYLES:
         values.append(1.0 if style_key == key else 0.0)
-    values.append(abs(clamp(yaw_error / 180.0, -2.0, 2.0)))
     return values
 
 
@@ -161,10 +162,7 @@ def main() -> int:
         grouped[key].append(event)
 
     args.out.parent.mkdir(parents=True, exist_ok=True)
-    frames = 0
-    human_frames = 0
-    bot_frames = 0
-    skipped = 0
+    frames = human_frames = bot_frames = skipped = 0
     style_counts: dict[str, int] = defaultdict(int)
 
     with args.out.open("w", encoding="utf-8") as handle:
@@ -175,31 +173,28 @@ def main() -> int:
                 continue
             aims = [e for e in actor_events if e.get("type") == "aim_sample"]
             states = [e for e in actor_events if e.get("type") == "state"]
-            moves = [e for e in actor_events if e.get("type") == "move_intent"]
             looks = [e for e in actor_events if e.get("type") == "look_delta"]
             raws = [e for e in actor_events if e.get("type") == "input_raw"]
             shots = [e for e in actor_events if e.get("type") == "shoot"]
             if not aims:
                 continue
-            game, round_number, actor = key
+
+            aim_by_tick = {int(a.get("tick") or 0): a for a in aims}
+            state_by_tick = {int(s.get("tick") or 0): s for s in states}
             profile = profiles.get(key)
-            current_angular = 0.0
-            actor_frames = 0
+            prev_yaw_error = prev_pitch_error = 0.0
+            prev_yaw_step = prev_pitch_step = 0.0
+            last_target = None
+            last_ts = -1
+
             for observation in observations:
                 ts = int(observation.get("ts_ms") or 0)
                 tick = int(observation.get("tick") or 0)
-                aim = next((a for a in aims if int(a.get("tick") or 0) == tick), None)
-                if aim is None:
-                    aim = nearest(aims, ts, args.window_ms)
-                if aim is None:
+                aim = aim_by_tick.get(tick) or nearest(aims, ts, args.window_ms)
+                if aim is None or aim.get("target") is None:
                     skipped += 1
                     continue
-                if aim.get("target") is None:
-                    skipped += 1
-                    continue
-                state = next((s for s in states if int(s.get("tick") or 0) == tick), None)
-                if state is None:
-                    state = nearest(states, ts, args.window_ms)
+                state = state_by_tick.get(tick) or nearest(states, ts, args.window_ms)
                 if state is None:
                     skipped += 1
                     continue
@@ -208,7 +203,7 @@ def main() -> int:
                 raw = after(raws, ts, args.window_ms)
                 if raw is not None and raw.get("has_rot"):
                     dt_ms = float(raw.get("dt_ms") or 0.0)
-                    if 1.0 <= dt_ms <= 250.0:
+                    if 10.0 <= dt_ms <= 200.0:
                         scale = 50.0 / dt_ms
                         yaw_label = clamp(float(raw.get("dyaw") or 0.0) * scale, -60.0, 60.0)
                         pitch_label = clamp(float(raw.get("dpitch") or 0.0) * scale, -60.0, 60.0)
@@ -221,32 +216,28 @@ def main() -> int:
                     skipped += 1
                     continue
 
-                is_bot = bool(observation.get("bot"))
-                bot_profile = observation.get("bot_profile") or {}
-                level = float(bot_profile.get("level") or 0.0)
-                skill_factor = level / 10.0 if is_bot else 0.0
-                style, style_confidence = actor_style(key, profile, observation, actor_events)
-                features = feature_vector(aim, state, observation, style, is_bot,
-                                          skill_factor, current_angular)
-                current_angular = abs(yaw_label) + abs(pitch_label)
+                target = aim.get("target")
+                if target != last_target or (last_ts >= 0 and ts - last_ts > 350):
+                    prev_yaw_error = float(aim.get("relative_yaw") or 0.0)
+                    prev_pitch_error = float(aim.get("relative_pitch") or 0.0)
+                    prev_yaw_step = 0.0
+                    prev_pitch_step = 0.0
 
-                shoot = after(shots, ts, args.window_ms)
-                move = after(moves, ts, args.window_ms)
-                move_forward = move_right = 0.0
-                if move:
-                    dx = float(move.get("dx") or 0.0)
-                    dz = float(move.get("dz") or 0.0)
-                    yaw = math.radians(float(state.get("yaw") or 0.0))
-                    fx, fz = -math.sin(yaw), math.cos(yaw)
-                    rx, rz = -math.cos(yaw), -math.sin(yaw)
-                    move_forward = clamp((dx * fx + dz * fz) * 20.0 / 5.0, -1.0, 1.0)
-                    move_right = clamp((dx * rx + dz * rz) * 20.0 / 5.0, -1.0, 1.0)
+                is_bot = bool(observation.get("bot"))
+                style, style_confidence = actor_style(key, profile, observation, actor_events)
+                features = feature_vector(
+                    aim, state, style,
+                    prev_yaw_error, prev_pitch_error,
+                    prev_yaw_step, prev_pitch_step,
+                )
+                shoot_event = after(shots, ts, 90)
+                shoot_label = 1 if shoot_event is not None else 0
 
                 record = {
-                    "schema": 1,
-                    "game": game,
-                    "round": round_number,
-                    "actor": actor,
+                    "schema": 2,
+                    "game": key[0],
+                    "round": key[1],
+                    "actor": key[2],
                     "bot": is_bot,
                     "tick": tick,
                     "ts_ms": ts,
@@ -254,24 +245,13 @@ def main() -> int:
                     "style_confidence": style_confidence,
                     "features": features,
                     "labels": {
-                        "yaw": yaw_label,
-                        "pitch": pitch_label,
-                        "shoot": 1 if shoot is not None else 0,
-                        "move_forward": move_forward,
-                        "move_right": move_right,
-                    },
-                    "meta": {
-                        "target": aim.get("target"),
-                        "target_source": aim.get("target_source"),
-                        "distance": aim.get("distance"),
-                        "yaw_error": aim.get("relative_yaw"),
-                        "pitch_error": aim.get("relative_pitch"),
-                        "raw_input": raw is not None,
+                        "yaw": round(yaw_label, 4),
+                        "pitch": round(pitch_label, 4),
+                        "shoot": shoot_label,
                     },
                 }
                 handle.write(json.dumps(record, ensure_ascii=False) + "\n")
                 frames += 1
-                actor_frames += 1
                 if is_bot:
                     bot_frames += 1
                 else:
@@ -279,16 +259,23 @@ def main() -> int:
                 if style:
                     style_counts[style] += 1
 
+                prev_yaw_error = float(aim.get("relative_yaw") or 0.0)
+                prev_pitch_error = float(aim.get("relative_pitch") or 0.0)
+                prev_yaw_step = yaw_label
+                prev_pitch_step = pitch_label
+                last_target = target
+                last_ts = ts
+
     print(f"frames={frames} human={human_frames} bot={bot_frames} skipped={skipped}")
     if style_counts:
         print("styles=" + ", ".join(f"{k}:{v}" for k, v in sorted(style_counts.items())))
     if human_frames == 0 and not args.allow_bots_only:
-        print("ERROR: no human frames found. Record real player games first, or pass "
+        print("ERROR: no human behavior frames found. Record real player games first, or pass "
               "--include-bots --allow-bots-only for a pipeline smoke test.", file=sys.stderr)
         return 2
     if frames < args.min_frames:
-        print(f"ERROR: only {frames} frames, need at least {args.min_frames}", file=sys.stderr)
-        return 3
+        print(f"ERROR: got {frames} frames, need at least {args.min_frames}.", file=sys.stderr)
+        return 2
     print(f"wrote {args.out}")
     return 0
 

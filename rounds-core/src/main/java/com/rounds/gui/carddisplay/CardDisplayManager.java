@@ -83,6 +83,9 @@ public class CardDisplayManager implements Listener {
     public void open(Player player, List<Card> cards) {
         if (player == null || !player.isOnline()) return;
         if (player.getGameMode() == GameMode.SPECTATOR) return;
+        if (player.getOpenInventory().getType() != org.bukkit.event.inventory.InventoryType.CRAFTING) {
+            player.closeInventory();
+        }
         close(player.getUniqueId());
         hideAllCardDisplaysFrom(player);
         Scene scene = new Scene(player, cards);
@@ -508,12 +511,15 @@ public class CardDisplayManager implements Listener {
             // initializes the client lerp state, so the first wheel rotation slides smoothly
             // just like all following ones.
             Bukkit.getScheduler().runTaskLater(plugin, () -> {
+                if (!player.isOnline() || !scenes.containsKey(playerId)) return;
                 for (int i = 0; i < SLOT_COUNT; i++) {
                     if (displays[i] != null && displays[i].isValid()) {
+                        player.showEntity(plugin, displays[i]);
                         displays[i].setTeleportDuration(2);
                         displays[i].teleport(displays[i].getLocation());
                     }
                     if (starDisplays[i] != null && starDisplays[i].isValid()) {
+                        player.showEntity(plugin, starDisplays[i]);
                         starDisplays[i].setTeleportDuration(2);
                         starDisplays[i].teleport(starDisplays[i].getLocation());
                     }

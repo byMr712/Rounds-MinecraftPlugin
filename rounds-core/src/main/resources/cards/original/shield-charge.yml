@@ -3,8 +3,8 @@ name:
   ru: "&9Щитовой рывок"
   en: "&9Shield Charge"
 description:
-  ru: "Рывок вперёд при блоке, второй блок"
-  en: "Launch forward on block, second block"
+  ru: "Рывок вперёд при блоке, +2 блока"
+  en: "Launch forward on block, +2 blocks"
 material: SHIELD
 enabled: true
 art: card34.png

@@ -355,6 +355,7 @@ public class RoundsEntities implements Listener {
                     || b.loc.distanceSquared(cached.getLocation()) > 400.0
                     || (cached instanceof Player ht
                         && (!plugin.getGameManager().isTargetable(ht)
+                            || ht.isInvisible() || ht.hasPotionEffect(PotionEffectType.INVISIBILITY)
                             || isTeammate(b.ownerId, ht.getUniqueId())));
             if (targetInvalid || b.ticksLived % 10 == 0) {
                 b.homingTarget = findNearestEnemy(b.loc, b.ownerId);
@@ -362,7 +363,9 @@ public class RoundsEntities implements Listener {
             LivingEntity nearest = b.homingTarget;
             if (nearest != null) {
                 if (nearest instanceof Player p) {
-                    if (!plugin.getGameManager().isTargetable(p) || isTeammate(b.ownerId, p.getUniqueId())) {
+                    if (!plugin.getGameManager().isTargetable(p)
+                            || p.isInvisible() || p.hasPotionEffect(PotionEffectType.INVISIBILITY)
+                            || isTeammate(b.ownerId, p.getUniqueId())) {
                         b.homingTarget = null;
                         nearest = null;
                     }
@@ -1306,6 +1309,7 @@ public class RoundsEntities implements Listener {
         for (Player p : center.getWorld().getPlayers()) {
             if (p.getUniqueId().equals(ownerId)) continue;
             if (!plugin.getGameManager().isTargetable(p)) continue;
+            if (p.isInvisible() || p.hasPotionEffect(PotionEffectType.INVISIBILITY)) continue;
             if (isTeammate(ownerId, p.getUniqueId())) continue;
             double dist = p.getLocation().distanceSquared(center);
             if (dist < closest) {

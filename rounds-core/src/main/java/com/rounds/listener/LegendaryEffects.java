@@ -866,6 +866,7 @@ public class LegendaryEffects implements Listener {
 
         for (org.bukkit.entity.Entity e : player.getNearbyEntities(radius, radius, radius)) {
             if (e instanceof LivingEntity living && !e.getUniqueId().equals(uuid) && !e.isDead() && e.isValid()) {
+                if (living.isInvisible() || living.hasPotionEffect(org.bukkit.potion.PotionEffectType.INVISIBILITY)) continue;
                 if (living instanceof Player other) {
                     if (other.getGameMode() == GameMode.SPECTATOR || other.getGameMode() == GameMode.CREATIVE) continue;
                     if (myTeam != null && instance != null && instance.plugin != null) {

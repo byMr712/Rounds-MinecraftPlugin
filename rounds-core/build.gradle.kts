@@ -4,7 +4,7 @@ plugins {
 }
 
 group = "com.rounds"
-version = "2.4"
+version = "2.5"
 
 java {
     toolchain {

@@ -24,7 +24,9 @@ val nmsModules = listOf(
     "rounds-nms2611",
     "rounds-nms2612",
     "rounds-nms262",
-    "rounds-nms263"
+    "rounds-nms263",
+    "rounds-nms264",
+    "rounds-nms2641"
 )
 
 nmsModules.forEach { name ->

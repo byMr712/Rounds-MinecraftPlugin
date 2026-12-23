@@ -30,6 +30,8 @@ tasks.register("quickBuild") {
         "26.1.2", "2612" -> ":rounds-nms2612"
         "26.2", "262" -> ":rounds-nms262"
         "26.3", "263" -> ":rounds-nms263"
+        "26.4", "264" -> ":rounds-nms264"
+        "26.4.1", "2641" -> ":rounds-nms2641"
         else -> ":rounds-nms262"
     }
     dependsOn(":rounds-core:jar", "$nmsProjectName:jar")

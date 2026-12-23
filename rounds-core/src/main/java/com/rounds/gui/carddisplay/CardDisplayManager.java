@@ -410,7 +410,9 @@ public class CardDisplayManager implements Listener {
                 targets[i] = loc;
                 starTargets[i] = starPosition(loc);
                 spawnCard(i, loc);
+                placeClientLight(loc);
             }
+            placeClientLight(eye);
 
             // Warm-up: the client does not interpolate the very first teleport of a freshly
             // spawned Display entity (it snaps). A tiny no-op teleport right after spawning
@@ -462,40 +464,63 @@ public class CardDisplayManager implements Listener {
             return cardLoc.clone().add(0, CARD_CENTER_OFFSET + CARD_HALF_HEIGHT + 0.15, 0);
         }
 
+        void placeClientLight(Location loc) {
+            if (loc == null || loc.getWorld() == null) return;
+            Location blockLoc = new Location(loc.getWorld(), loc.getBlockX(), loc.getBlockY(), loc.getBlockZ());
+            if (!blockLoc.getBlock().isEmpty() || fakeBarriers.contains(blockLoc)) return;
+            org.bukkit.block.data.BlockData lightData = Material.LIGHT.createBlockData();
+            if (lightData instanceof org.bukkit.block.data.Levelled levelled) {
+                levelled.setLevel(15);
+            }
+            fakeBarriers.add(blockLoc);
+            player.sendBlockChange(blockLoc, lightData);
+        }
+
         void spawnCard(int i, Location loc) {
             Card card = cards.get(i);
-            TextDisplay display = player.getWorld().spawn(loc, TextDisplay.class);
+            TextDisplay display = player.getWorld().spawn(loc, TextDisplay.class, d -> {
+                // Born invisible to everyone else: no spawn packet ever leaks to other players,
+                // eliminating overlapping cards across simultaneous drafts, chunk loads or joins.
+                d.setVisibleByDefault(false);
+                d.text(cardGlyph(card));
+                d.setTransformation(CARD_TRANSFORMATION);
+                d.setBillboard(Display.Billboard.FIXED);
+                d.setViewRange(0.6f);
+                // Shader-safe fullbright: remove vanilla dark backing box, render via normal
+                // text pipeline (not see_through, which Iris/OptiFine shaderpacks darken), and
+                // use pure max block light (sky=0 avoids night-blue shader sky tint).
+                d.setDefaultBackground(false);
+                d.setBackgroundColor(Color.fromARGB(0, 0, 0, 0));
+                d.setBrightness(new Display.Brightness(15, 0));
+                d.setGlowing(true);
+                d.setGlowColorOverride(rarityColor(card.getRarity()));
+                d.setSeeThrough(false);
+                d.addScoreboardTag("rounds_card_display");
+                d.addScoreboardTag("owner_" + playerId);
+            });
             if (display != null) {
-                display.text(cardGlyph(card));
-                display.setTransformation(CARD_TRANSFORMATION);
-                display.setBillboard(Display.Billboard.FIXED);
-                display.setViewRange(0.6f);
-                // Force full block/sky light on the display entity. This makes the card
-                // texture render fully lit even with shaderpacks (Iris/OptiFine) and does
-                // not touch client gamma or packets, so anti-cheat render checks stay clean.
-                display.setBrightness(new Display.Brightness(15, 15));
-                display.setGlowing(true);
-                display.setGlowColorOverride(rarityColor(card.getRarity()));
-                display.setSeeThrough(true);
-                display.addScoreboardTag("rounds_card_display");
-                display.addScoreboardTag("owner_" + playerId);
+                player.showEntity(plugin, display);
                 hideFromOthers(display, playerId);
                 displays[i] = display;
             }
 
             Location starLoc = starPosition(loc);
-            TextDisplay starDisplay = player.getWorld().spawn(starLoc, TextDisplay.class);
+            TextDisplay starDisplay = player.getWorld().spawn(starLoc, TextDisplay.class, s -> {
+                s.setVisibleByDefault(false);
+                s.text(starComponent(card));
+                s.setTransformation(CARD_TRANSFORMATION);
+                s.setBillboard(Display.Billboard.FIXED);
+                s.setViewRange(0.6f);
+                s.setDefaultBackground(false);
+                s.setBackgroundColor(Color.fromARGB(0, 0, 0, 0));
+                s.setBrightness(new Display.Brightness(15, 0));
+                s.setSeeThrough(false);
+                s.setShadowed(true);
+                s.addScoreboardTag("rounds_card_display");
+                s.addScoreboardTag("owner_" + playerId);
+            });
             if (starDisplay != null) {
-                starDisplay.text(starComponent(card));
-                starDisplay.setTransformation(CARD_TRANSFORMATION);
-                starDisplay.setBillboard(Display.Billboard.FIXED);
-                starDisplay.setViewRange(0.6f);
-                starDisplay.setBrightness(new Display.Brightness(15, 15));
-                starDisplay.setSeeThrough(true);
-                starDisplay.setShadowed(true);
-                starDisplay.setBackgroundColor(Color.fromARGB(0, 0, 0, 0));
-                starDisplay.addScoreboardTag("rounds_card_display");
-                starDisplay.addScoreboardTag("owner_" + playerId);
+                player.showEntity(plugin, starDisplay);
                 hideFromOthers(starDisplay, playerId);
                 starDisplays[i] = starDisplay;
             }
@@ -566,7 +591,7 @@ public class CardDisplayManager implements Listener {
                     double py = c.getY() + edgeY;
                     double pz = c.getZ() + rightZ * edgeX + nz * depthOffset;
 
-                    c.getWorld().spawnParticle(Particle.REDSTONE, px, py, pz, 1, 0, 0, 0, 0, dust);
+                    player.spawnParticle(Particle.REDSTONE, px, py, pz, 1, 0, 0, 0, 0, dust);
                 }
             }
         }

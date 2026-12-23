@@ -1116,7 +1116,7 @@ public class BotAI extends BukkitRunnable {
             if (jitter > 0) {
                 jukeThreshold += (int) Math.round(jukeThreshold * jitter
                         * (ThreadLocalRandom.current().nextDouble() * 2.0 - 1.0));
-                jukeThreshold = Math.max(8, jukeThreshold);
+                jukeThreshold = Math.max(22, jukeThreshold);
             }
         }
         double maxShootDist = profile.maxShootDist;
@@ -1240,12 +1240,12 @@ public class BotAI extends BukkitRunnable {
                 if (bp != null) {
                     bp.setVelocity(bp.getVelocity().setY(0.38 * bot.getJumpMultiplier()));
                 }
-                tacticalJumpCooldown = ThreadLocalRandom.current().nextInt(50, 90);
+                tacticalJumpCooldown = ThreadLocalRandom.current().nextInt(90, 160);
             }
         }
 
-        // Smooth strafe velocity interpolation (eliminates robotic instantaneous direction snaps)
-        currentStrafeVal += (strafeDir - currentStrafeVal) * 0.16;
+        // Calm, smooth strafe velocity interpolation (no frantic A/D ping-ponging)
+        currentStrafeVal += (strafeDir - currentStrafeVal) * 0.09;
 
         // Ensure out-of-ammo bots trigger reload immediately, even behind cover without LOS
         if (data != null && data.ammo <= 0 && bot.hasGun()) {
@@ -1321,8 +1321,8 @@ public class BotAI extends BukkitRunnable {
                         holdTicks--;
                         moveCombatRel(0.0, 0.0);
                     } else {
-                        double strafeX = p1_x * (currentStrafeVal * strafeSpeed) + u1_x * (0.03 * speedMult);
-                        double strafeZ = p1_z * (currentStrafeVal * strafeSpeed) + u1_z * (0.03 * speedMult);
+                        double strafeX = p1_x * (currentStrafeVal * strafeSpeed * 0.80) + u1_x * (0.03 * speedMult);
+                        double strafeZ = p1_z * (currentStrafeVal * strafeSpeed * 0.80) + u1_z * (0.03 * speedMult);
                         double[] blended = blendLearnedMovement(learned, learnedMove, player, strafeX, strafeZ, speedMult);
                         moveCombatRel(blended[0], blended[1]);
                     }
@@ -1338,11 +1338,14 @@ public class BotAI extends BukkitRunnable {
                 }
             }
 
-        // Reverse strafe direction periodically with human variability
+        // Change strafe direction calmly with natural pauses between reversals
         dirTicks++;
         if (dirTicks > jukeThreshold) {
+            if (ThreadLocalRandom.current().nextDouble() < 0.35) {
+                holdTicks = Math.max(holdTicks, ThreadLocalRandom.current().nextInt(6, 16));
+            }
             strafeDir = -strafeDir;
-            dirTicks = -ThreadLocalRandom.current().nextInt(0, 8);
+            dirTicks = -ThreadLocalRandom.current().nextInt(4, 18);
         }
 
         tickCooldowns();

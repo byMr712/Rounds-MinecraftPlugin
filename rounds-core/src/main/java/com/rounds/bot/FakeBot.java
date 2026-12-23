@@ -591,18 +591,21 @@ public class FakeBot {
         while (dyaw < -180.0f) dyaw += 360.0f;
         while (dyaw > 180.0f) dyaw -= 360.0f;
 
-        float turnFactor = (0.32f + 0.16f * (float) getSkillFactor()) * 1.10f;
+        float skillNow = (float) getSkillFactor();
+        // Calm, human-like easing curve: no 50%/tick aimbot snaps or aggressive constant-speed lock.
+        float turnFactor = 0.14f + 0.08f * skillNow;
+        float effectiveMaxYaw = Math.min(maxTurnDeg, 10.0f + 8.0f * skillNow);
         float stepYaw = dyaw * turnFactor;
-        float minYawStep = Math.min(Math.abs(dyaw), (1.2f + 1.2f * (float) getSkillFactor()) * 1.10f);
+        float minYawStep = Math.min(Math.abs(dyaw), 0.35f + 0.35f * skillNow);
         if (Math.abs(stepYaw) < minYawStep) stepYaw = Math.signum(dyaw) * minYawStep;
-        if (stepYaw > maxTurnDeg) stepYaw = maxTurnDeg;
-        if (stepYaw < -maxTurnDeg) stepYaw = -maxTurnDeg;
+        if (stepYaw > effectiveMaxYaw) stepYaw = effectiveMaxYaw;
+        if (stepYaw < -effectiveMaxYaw) stepYaw = -effectiveMaxYaw;
 
         float dpitch = idealPitch - curPitch;
-        float stepPitch = dpitch * (turnFactor * 0.85f);
-        float minPitchStep = Math.min(Math.abs(dpitch), (0.8f + 0.8f * (float) getSkillFactor()) * 1.10f);
+        float stepPitch = dpitch * (turnFactor * 0.78f);
+        float minPitchStep = Math.min(Math.abs(dpitch), 0.25f + 0.25f * skillNow);
         if (Math.abs(stepPitch) < minPitchStep) stepPitch = Math.signum(dpitch) * minPitchStep;
-        float maxPitchDeg = maxTurnDeg * 0.65f;
+        float maxPitchDeg = effectiveMaxYaw * 0.55f;
         if (stepPitch > maxPitchDeg) stepPitch = maxPitchDeg;
         if (stepPitch < -maxPitchDeg) stepPitch = -maxPitchDeg;
 
@@ -645,14 +648,14 @@ public class FakeBot {
         if (suggestion != null) {
             // High-level bots stay tightly locked onto the target rather than letting
             // average-player MLP residuals pull them off-target.
-            double learnedBlend = learned.getBlend() * (1.0 - 0.75 * skill);
+            double learnedBlend = learned.getBlend() * (1.0 - 0.55 * skill);
             if (Math.abs(dyaw) > 45.0f || featureDistance > 30.0) {
                 learnedBlend *= 0.25;
             }
             stepYaw = (float) (stepYaw * (1.0 - learnedBlend) + suggestion.yawStep() * learnedBlend);
             stepPitch = (float) (stepPitch * (1.0 - learnedBlend) + suggestion.pitchStep() * learnedBlend);
-            if (stepYaw > maxTurnDeg) stepYaw = maxTurnDeg;
-            if (stepYaw < -maxTurnDeg) stepYaw = -maxTurnDeg;
+            if (stepYaw > effectiveMaxYaw) stepYaw = effectiveMaxYaw;
+            if (stepYaw < -effectiveMaxYaw) stepYaw = -effectiveMaxYaw;
             if (stepPitch > maxPitchDeg) stepPitch = maxPitchDeg;
             if (stepPitch < -maxPitchDeg) stepPitch = -maxPitchDeg;
         }
@@ -673,8 +676,8 @@ public class FakeBot {
         float bodyDiff = newYaw - bodyYaw;
         while (bodyDiff < -180.0f) bodyDiff += 360.0f;
         while (bodyDiff > 180.0f) bodyDiff -= 360.0f;
-        if (Math.abs(bodyDiff) > 30.0f) {
-            sp.setYBodyRot(bodyYaw + (bodyDiff > 0 ? bodyDiff - 30.0f : bodyDiff + 30.0f));
+        if (Math.abs(bodyDiff) > 25.0f) {
+            sp.setYBodyRot(bodyYaw + bodyDiff * 0.25f);
         }
     }
 

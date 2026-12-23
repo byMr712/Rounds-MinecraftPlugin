@@ -279,6 +279,7 @@ debug:
   yes: "Yes"
   no: "No"
   help-stats-show: "View player stats: /rdebug stats show <player>"
+  help-stats-add: "Set player stat: /rdebug stats add <player> <stat> <value>"
   help-givegun: "give gun"
   help-effect: "add effect"
   help-heal: "heal"

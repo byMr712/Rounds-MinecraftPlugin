@@ -699,8 +699,9 @@ public class LegendaryEffects implements Listener {
         // Owner: +50% movement speed (Speed III) for 5 seconds (100 ticks)
         owner.addPotionEffect(new org.bukkit.potion.PotionEffect(
                 org.bukkit.potion.PotionEffectType.SPEED, 100, 2, false, false, true));
-        owner.sendTitle(ChatColor.GOLD + "§lЗАМЕДЛЕНИЕ ВРЕМЕНИ",
-                ChatColor.YELLOW + "Бессмертие 1 сек! Враги и пули замедлены на 5 сек!", 5, 40, 10);
+        boolean ru = "ru".equalsIgnoreCase(com.rounds.util.Messages.getLanguageCode());
+        owner.sendTitle(ChatColor.GOLD + (ru ? "§lЗАМЕДЛЕНИЕ ВРЕМЕНИ" : "§lBULLET TIME"),
+                ChatColor.YELLOW + (ru ? "Бессмертие 1 сек! Враги и пули замедлены на 5 сек!" : "Invulnerable 1s! Enemies and bullets slowed for 5s!"), 5, 40, 10);
         owner.sendActionBar(ChatColor.GOLD + com.rounds.util.Messages.get("card.bullet-time-active"));
 
         com.rounds.teams.TeamManager.GameTeam myTeam = (instance != null && instance.plugin != null)
@@ -718,7 +719,7 @@ public class LegendaryEffects implements Listener {
                     org.bukkit.potion.PotionEffectType.SLOW, 100, 6, false, false, true));
             p.addPotionEffect(new org.bukkit.potion.PotionEffect(
                     org.bukkit.potion.PotionEffectType.DARKNESS, 100, 0, false, false, false));
-            p.sendTitle(ChatColor.DARK_GRAY + "[ " + ChatColor.RED + "§lВРЕМЯ ЗАМЕДЛЕНО" + ChatColor.DARK_GRAY + " ]",
+            p.sendTitle(ChatColor.DARK_GRAY + "[ " + ChatColor.RED + (ru ? "§lВРЕМЯ ЗАМЕДЛЕНО" : "§lTIME SLOWED") + ChatColor.DARK_GRAY + " ]",
                     ChatColor.GRAY + com.rounds.util.Messages.get("card.bullet-time-slowed"), 5, 40, 10);
             p.playSound(p.getLocation(), Sound.BLOCK_CONDUIT_DEACTIVATE, SoundCategory.RECORDS, 0.7f, 0.5f);
         }
@@ -820,7 +821,8 @@ public class LegendaryEffects implements Listener {
         data.ammo = data.maxAmmo;
         com.rounds.item.GunItem.cancelReload(uuid);
 
-        player.sendTitle(ChatColor.AQUA + "§l«ОТКАТ ВО ВРЕМЕНИ»",
+        boolean ru = "ru".equalsIgnoreCase(com.rounds.util.Messages.getLanguageCode());
+        player.sendTitle(ChatColor.AQUA + (ru ? "§l«ОТКАТ ВО ВРЕМЕНИ»" : "§lTIME RECALL"),
                 ChatColor.WHITE + com.rounds.util.Messages.get("card.recall-success"), 5, 30, 10);
 
         if (restoredHp > 0.05) {

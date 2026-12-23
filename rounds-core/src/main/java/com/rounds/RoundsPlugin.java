@@ -128,6 +128,9 @@ public class RoundsPlugin extends JavaPlugin {
 
     @Override
     public void onDisable() {
+        if (cardGUIListener != null) {
+            cardGUIListener.restoreAllInventories();
+        }
         if (com.rounds.debug.DebugSession.active) {
             com.rounds.debug.DebugLog.flushFinal("PLUGIN-DISABLE: server stopping");
             com.rounds.debug.DebugSession.clear();

@@ -348,7 +348,7 @@ public class CardManager {
 
         String rawFormat = Messages.get("card.picked", "\u0001", "\u0002");
         if (rawFormat == null || !rawFormat.contains("\u0001") || !rawFormat.contains("\u0002")) {
-            rawFormat = "\u0001 получает карту — \u0002:";
+            rawFormat = "ru".equalsIgnoreCase(lang) ? "\u0001 получает карту — \u0002:" : "\u0001 picked card — \u0002:";
         }
         rawFormat = rawFormat.replaceAll("(?i)(?::|\\s)*(?:§[0-9a-fk-or])*\\{2\\}", "").trim();
         if (!rawFormat.endsWith(":")) {
@@ -358,7 +358,7 @@ public class CardManager {
         int idx1 = rawFormat.indexOf("\u0001");
         int idx2 = rawFormat.indexOf("\u0002");
         if (idx1 < 0 || idx2 < 0 || idx2 < idx1) {
-            rawFormat = "\u0001 получает карту — \u0002:";
+            rawFormat = "ru".equalsIgnoreCase(lang) ? "\u0001 получает карту — \u0002:" : "\u0001 picked card — \u0002:";
             idx1 = rawFormat.indexOf("\u0001");
             idx2 = rawFormat.indexOf("\u0002");
         }

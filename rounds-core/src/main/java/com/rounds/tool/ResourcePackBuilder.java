@@ -626,11 +626,18 @@ public class ResourcePackBuilder {
         boolean isEn = "EN".equalsIgnoreCase(lang);
         writeEntry(zos, written, "assets/rounds/textures/font/gui_player_menu.png", renderPlayerMenuPng(isEn));
         writeEntry(zos, written, "assets/rounds/textures/font/gui_stats_menu.png", renderStatsMenuPng(isEn));
+        StringBuilder cardsProviders = new StringBuilder();
+        for (int p = 1; p <= 5; p++) {
+            writeEntry(zos, written, "assets/rounds/textures/font/gui_cards_p" + p + ".png", renderCardsBarPng(isEn, p));
+            cardsProviders.append(",\n    { \"type\": \"bitmap\", \"file\": \"rounds:font/gui_cards_p")
+                    .append(p).append(".png\", \"ascent\": 13, \"height\": 222, \"chars\": [\"\\uE91").append(p).append("\"] }");
+        }
         String guiFont = "{\n" +
                 "  \"providers\": [\n" +
                 "    { \"type\": \"space\", \"advances\": { \"\\uF008\": -8, \"\\uF001\": -1, \"\\uF080\": -128 } },\n" +
                 "    { \"type\": \"bitmap\", \"file\": \"rounds:font/gui_player_menu.png\", \"ascent\": 13, \"height\": 166, \"chars\": [\"\\uE901\"] },\n" +
-                "    { \"type\": \"bitmap\", \"file\": \"rounds:font/gui_stats_menu.png\", \"ascent\": 13, \"height\": 222, \"chars\": [\"\\uE902\"] }\n" +
+                "    { \"type\": \"bitmap\", \"file\": \"rounds:font/gui_stats_menu.png\", \"ascent\": 13, \"height\": 222, \"chars\": [\"\\uE902\"] }" +
+                cardsProviders + "\n" +
                 "  ]\n" +
                 "}\n";
         writeEntry(zos, written, "assets/rounds/font/gui.json", guiFont.getBytes(StandardCharsets.UTF_8));
@@ -655,7 +662,7 @@ public class ResourcePackBuilder {
         Graphics2D g = img.createGraphics();
         g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_OFF);
         // Light vanilla-style outer frame
-        drawPanel(g, 0, 0, 176, 76, new Color(0xC6, 0xC6, 0xC6), new Color(0xFF, 0xFF, 0xFF), new Color(0x55, 0x55, 0x55));
+        drawPanel(g, 0, 0, 176, 166, new Color(0xC6, 0xC6, 0xC6), new Color(0xFF, 0xFF, 0xFF), new Color(0x55, 0x55, 0x55));
         // Title badge
         drawPanel(g, 42, 2, 92, 13, new Color(0xDC, 0xDC, 0xDC), new Color(0xFF, 0xFF, 0xFF), new Color(0x70, 0x70, 0x70));
         // Left big tile: Cards -> covers rows 0-1, cols 0-3 (x=7..85, y=17..52)
@@ -675,59 +682,168 @@ public class ResourcePackBuilder {
         return baos.toByteArray();
     }
 
+    private static byte[] renderCardsBarPng(boolean isEn, int page) throws IOException {
+        BufferedImage img = new BufferedImage(176, 222, BufferedImage.TYPE_INT_ARGB);
+        Graphics2D g = img.createGraphics();
+        // Bottom row only (slots 45..53, y=107..125); upper card slots remain transparent.
+        drawTile(g, 7, 107, 52, 18, new Color(0x8E, 0x96, 0xA4), new Color(0xB8, 0xBF, 0xCB), new Color(0x56, 0x5D, 0x69));
+        drawPixelCentered(g, isEn ? "BACK" : "\u041d\u0410\u0417\u0410\u0414", 33, 113, Color.WHITE, true);
+        drawTile(g, 62, 107, 52, 18, new Color(0xF5, 0xA6, 0x23), new Color(0xFF, 0xCB, 0x5B), new Color(0xB6, 0x6F, 0x0A));
+        String pageLabel = (isEn ? "PAGE " : "\u0421\u0422\u0420. ") + page;
+        drawPixelCentered(g, pageLabel, 88, 113, Color.WHITE, true);
+        drawTile(g, 117, 107, 52, 18, new Color(0xC9, 0x45, 0x3C), new Color(0xE8, 0x6E, 0x65), new Color(0x82, 0x24, 0x1E));
+        drawPixelCentered(g, isEn ? "EXIT" : "\u0412\u042b\u0425\u041e\u0414", 143, 113, Color.WHITE, true);
+        g.dispose();
+        ByteArrayOutputStream baos = new ByteArrayOutputStream();
+        ImageIO.write(img, "PNG", baos);
+        return baos.toByteArray();
+    }
+
     private static byte[] renderStatsMenuPng(boolean isEn) throws IOException {
         BufferedImage img = new BufferedImage(176, 222, BufferedImage.TYPE_INT_ARGB);
         Graphics2D g = img.createGraphics();
-        g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_OFF);
-        // Light frame matching Player Menu, transparent below y=130
-        drawPanel(g, 0, 0, 176, 130, new Color(0xC6, 0xC6, 0xC6), new Color(0xFF, 0xFF, 0xFF), new Color(0x55, 0x55, 0x55));
+        // Light frame matching Player Menu
+        drawPanel(g, 0, 0, 176, 222, new Color(0xC6, 0xC6, 0xC6), new Color(0xFF, 0xFF, 0xFF), new Color(0x55, 0x55, 0x55));
         // Header badge
         drawPanel(g, 38, 2, 100, 13, new Color(0xDC, 0xDC, 0xDC), new Color(0xFF, 0xFF, 0xFF), new Color(0x70, 0x70, 0x70));
-        drawCentered(g, isEn ? "PLAYER STATS" : "\u0421\u0422\u0410\u0422\u0418\u0421\u0422\u0418\u041a\u0410", 88, 12, new Color(0x2B, 0x2B, 0x2B), 8);
+        drawPixelCentered(g, isEn ? "PLAYER STATS" : "\u0421\u0422\u0410\u0422\u0418\u0421\u0422\u0418\u041a\u0410", 88, 6, new Color(0x2B, 0x2B, 0x2B), false);
 
         // 3 parallel vertical banners: Attack (red), Defense (blue), Bullets (gold)
         int by = 18, bh = 86, bw = 52;
         // Banner 1: Attack
         drawTile(g, 7, by, bw, bh, new Color(0xD9, 0x4E, 0x45), new Color(0xF2, 0x7C, 0x74), new Color(0x93, 0x2A, 0x24));
         drawSwordIcon(g, 25, by + 6);
-        drawCenteredShadow(g, isEn ? "ATTACK" : "\u0410\u0422\u0410\u041a\u0410", 33, by + 35, Color.WHITE, 7);
+        drawPixelCentered(g, isEn ? "ATTACK" : "\u0410\u0422\u0410\u041a\u0410", 33, by + 29, Color.WHITE, true);
         g.setColor(new Color(0, 0, 0, 70));
-        g.fillRect(11, by + 39, bw - 8, 1);
-        drawCenteredShadow(g, isEn ? "Damage" : "\u0423\u0440\u043e\u043d", 33, by + 51, new Color(0xFF, 0xF0, 0xEE), 6);
-        drawCenteredShadow(g, isEn ? "Atk speed" : "\u0421\u043a\u043e\u0440. \u0430\u0442\u0430\u043a\u0438", 33, by + 63, new Color(0xFF, 0xF0, 0xEE), 6);
-        drawCenteredShadow(g, isEn ? "Ammo" : "\u041f\u0430\u0442\u0440\u043e\u043d\u044b", 33, by + 75, new Color(0xFF, 0xF0, 0xEE), 6);
+        g.fillRect(11, by + 38, bw - 8, 1);
+        drawPixelCentered(g, isEn ? "DAMAGE" : "\u0423\u0420\u041e\u041d", 33, by + 46, new Color(0xFF, 0xF5, 0xF4), true);
+        drawPixelCentered(g, isEn ? "ATK SPEED" : "\u0421\u041a\u041e\u0420. \u0410\u0422\u0410\u041a\u0418", 33, by + 58, new Color(0xFF, 0xF5, 0xF4), true);
+        drawPixelCentered(g, isEn ? "AMMO" : "\u041f\u0410\u0422\u0420\u041e\u041d\u042b", 33, by + 70, new Color(0xFF, 0xF5, 0xF4), true);
 
         // Banner 2: Defense
         drawTile(g, 62, by, bw, bh, new Color(0x2B, 0x9E, 0xD8), new Color(0x63, 0xC5, 0xF5), new Color(0x14, 0x64, 0x8F));
         drawShieldIcon(g, 80, by + 6);
-        drawCenteredShadow(g, isEn ? "DEFENSE" : "\u0417\u0410\u0429\u0418\u0422\u0410", 88, by + 35, Color.WHITE, 7);
+        drawPixelCentered(g, isEn ? "DEFENSE" : "\u0417\u0410\u0429\u0418\u0422\u0410", 88, by + 29, Color.WHITE, true);
         g.setColor(new Color(0, 0, 0, 70));
-        g.fillRect(66, by + 39, bw - 8, 1);
-        drawCenteredShadow(g, isEn ? "Health" : "\u0417\u0434\u043e\u0440\u043e\u0432\u044c\u0435", 88, by + 51, new Color(0xEA, 0xF7, 0xFF), 6);
-        drawCenteredShadow(g, isEn ? "Shield" : "\u0429\u0438\u0442", 88, by + 63, new Color(0xEA, 0xF7, 0xFF), 6);
-        drawCenteredShadow(g, isEn ? "Shield CD" : "\u041a\u0414 \u0449\u0438\u0442\u0430", 88, by + 75, new Color(0xEA, 0xF7, 0xFF), 6);
+        g.fillRect(66, by + 38, bw - 8, 1);
+        drawPixelCentered(g, isEn ? "HEALTH" : "\u0417\u0414\u041e\u0420\u041e\u0412\u042c\u0415", 88, by + 46, new Color(0xF0, 0xFA, 0xFF), true);
+        drawPixelCentered(g, isEn ? "SHIELD" : "\u0429\u0418\u0422", 88, by + 58, new Color(0xF0, 0xFA, 0xFF), true);
+        drawPixelCentered(g, isEn ? "SHIELD CD" : "\u041a\u0414 \u0429\u0418\u0422\u0410", 88, by + 70, new Color(0xF0, 0xFA, 0xFF), true);
 
         // Banner 3: Bullets
         drawTile(g, 117, by, bw, bh, new Color(0xF5, 0xA6, 0x23), new Color(0xFF, 0xCB, 0x5B), new Color(0xB6, 0x6F, 0x0A));
         drawArrowIcon(g, 135, by + 6);
-        drawCenteredShadow(g, isEn ? "BULLETS" : "\u041f\u0423\u041b\u0418", 143, by + 35, Color.WHITE, 7);
+        drawPixelCentered(g, isEn ? "BULLETS" : "\u041f\u0423\u041b\u0418", 143, by + 29, Color.WHITE, true);
         g.setColor(new Color(0, 0, 0, 70));
-        g.fillRect(121, by + 39, bw - 8, 1);
-        drawCenteredShadow(g, isEn ? "Reload" : "\u041f\u0435\u0440\u0435\u0437\u0430\u0440.", 143, by + 51, new Color(0xFF, 0xF7, 0xE6), 6);
-        drawCenteredShadow(g, isEn ? "Speed" : "\u0421\u043a\u043e\u0440\u043e\u0441\u0442\u044c", 143, by + 63, new Color(0xFF, 0xF7, 0xE6), 6);
-        drawCenteredShadow(g, isEn ? "Bounce" : "\u041e\u0442\u0441\u043a\u043e\u043a\u0438", 143, by + 75, new Color(0xFF, 0xF7, 0xE6), 6);
+        g.fillRect(121, by + 38, bw - 8, 1);
+        drawPixelCentered(g, isEn ? "RELOAD" : "\u041f\u0415\u0420\u0415\u0417\u0410\u0420.", 143, by + 46, new Color(0xFF, 0xFA, 0xEE), true);
+        drawPixelCentered(g, isEn ? "SPEED" : "\u0421\u041a\u041e\u0420\u041e\u0421\u0422\u042c", 143, by + 58, new Color(0xFF, 0xFA, 0xEE), true);
+        drawPixelCentered(g, isEn ? "BOUNCE" : "\u041e\u0422\u0421\u041a\u041e\u041a\u0418", 143, by + 70, new Color(0xFF, 0xFA, 0xEE), true);
 
         // Bottom control buttons (row 5: y=107..125, slots 45, 49, 53)
         drawTile(g, 7, 107, 46, 17, new Color(0x8E, 0x96, 0xA4), new Color(0xB8, 0xBF, 0xCB), new Color(0x56, 0x5D, 0x69));
-        drawCenteredShadow(g, isEn ? "BACK" : "\u041d\u0410\u0417\u0410\u0414", 30, 118, Color.WHITE, 7);
+        drawPixelCentered(g, isEn ? "BACK" : "\u041d\u0410\u0417\u0410\u0414", 30, 113, Color.WHITE, true);
         drawTile(g, 62, 107, 52, 17, new Color(0xF5, 0xA6, 0x23), new Color(0xFF, 0xCB, 0x5B), new Color(0xB6, 0x6F, 0x0A));
-        drawCenteredShadow(g, isEn ? "CARDS" : "\u041a\u0410\u0420\u0422\u042b", 88, 118, Color.WHITE, 7);
+        drawPixelCentered(g, isEn ? "CARDS" : "\u041a\u0410\u0420\u0422\u042b", 88, 113, Color.WHITE, true);
         drawTile(g, 123, 107, 46, 17, new Color(0xC9, 0x45, 0x3C), new Color(0xE8, 0x6E, 0x65), new Color(0x82, 0x24, 0x1E));
-        drawCenteredShadow(g, isEn ? "CLOSE" : "\u0417\u0410\u041a\u0420\u042b\u0422\u042c", 146, 118, Color.WHITE, 7);
+        drawPixelCentered(g, isEn ? "CLOSE" : "\u0417\u0410\u041a\u0420\u042b\u0422\u042c", 146, 113, Color.WHITE, true);
         g.dispose();
         ByteArrayOutputStream baos = new ByteArrayOutputStream();
         ImageIO.write(img, "PNG", baos);
         return baos.toByteArray();
+    }
+
+    private static void drawPixelCentered(Graphics2D g, String text, int cx, int y, Color color, boolean shadow) {
+        String upper = text.toUpperCase(java.util.Locale.ROOT);
+        int width = 0;
+        for (int i = 0; i < upper.length(); i++) {
+            String[] glyph = pixelGlyph(upper.charAt(i));
+            width += glyph[0].length() + (i < upper.length() - 1 ? 1 : 0);
+        }
+        int x = cx - width / 2;
+        if (shadow) {
+            g.setColor(new Color(0, 0, 0, 125));
+            drawPixelString(g, upper, x + 1, y + 1);
+        }
+        g.setColor(color);
+        drawPixelString(g, upper, x, y);
+    }
+
+    private static void drawPixelString(Graphics2D g, String upper, int x, int y) {
+        int curX = x;
+        for (int i = 0; i < upper.length(); i++) {
+            String[] glyph = pixelGlyph(upper.charAt(i));
+            for (int row = 0; row < glyph.length; row++) {
+                String line = glyph[row];
+                for (int col = 0; col < line.length(); col++) {
+                    if (line.charAt(col) == '#') {
+                        g.fillRect(curX + col, y + row, 1, 1);
+                    }
+                }
+            }
+            curX += glyph[0].length() + 1;
+        }
+    }
+
+    private static String[] pixelGlyph(char c) {
+        return switch (c) {
+            case ' ' -> new String[]{"..", "..", "..", "..", ".."};
+            case '.' -> new String[]{".", ".", ".", ".", "#"};
+            case '0' -> new String[]{".#.", "#.#", "#.#", "#.#", ".#."};
+            case '1' -> new String[]{".#.", "##.", ".#.", ".#.", "###"};
+            case '2' -> new String[]{"##.", "..#", ".#.", "#..", "###"};
+            case '3' -> new String[]{"##.", "..#", ".#.", "..#", "##."};
+            case '4' -> new String[]{"#.#", "#.#", "###", "..#", "..#"};
+            case '5' -> new String[]{"###", "#..", "##.", "..#", "##."};
+            case '6' -> new String[]{".##", "#..", "###", "#.#", ".#."};
+            case '7' -> new String[]{"###", "..#", ".#.", ".#.", ".#."};
+            case '8' -> new String[]{".#.", "#.#", ".#.", "#.#", ".#."};
+            case '9' -> new String[]{".#.", "#.#", ".##", "..#", "##."};
+            case 'A', '\u0410' -> new String[]{".#.", "#.#", "###", "#.#", "#.#"};
+            case 'B', '\u0412' -> new String[]{"##.", "#.#", "##.", "#.#", "##."};
+            case 'C', '\u0421' -> new String[]{".##", "#..", "#..", "#..", ".##"};
+            case 'D' -> new String[]{"##.", "#.#", "#.#", "#.#", "##."};
+            case 'E', '\u0415' -> new String[]{"###", "#..", "##.", "#..", "###"};
+            case 'F' -> new String[]{"###", "#..", "##.", "#..", "#.."};
+            case 'G' -> new String[]{".##", "#..", "#.#", "#.#", ".##"};
+            case 'H', '\u041d' -> new String[]{"#.#", "#.#", "###", "#.#", "#.#"};
+            case 'I' -> new String[]{"###", ".#.", ".#.", ".#.", "###"};
+            case 'K', '\u041a' -> new String[]{"#.#", "#.#", "##.", "#.#", "#.#"};
+            case 'L' -> new String[]{"#..", "#..", "#..", "#..", "###"};
+            case 'M', '\u041c' -> new String[]{"#...#", "##.##", "#.#.#", "#...#", "#...#"};
+            case 'N' -> new String[]{"#..#", "##.#", "#.##", "#..#", "#..#"};
+            case 'O', '\u041e' -> new String[]{".#.", "#.#", "#.#", "#.#", ".#."};
+            case 'P', '\u0420' -> new String[]{"##.", "#.#", "##.", "#..", "#.."};
+            case 'R' -> new String[]{"##.", "#.#", "##.", "#.#", "#.#"};
+            case 'S' -> new String[]{".##", "#..", ".#.", "..#", "##."};
+            case 'T', '\u0422' -> new String[]{"###", ".#.", ".#.", ".#.", ".#."};
+            case 'U' -> new String[]{"#.#", "#.#", "#.#", "#.#", ".#."};
+            case 'V' -> new String[]{"#.#", "#.#", "#.#", ".#.", ".#."};
+            case 'W' -> new String[]{"#...#", "#...#", "#.#.#", "##.##", "#...#"};
+            case 'X', '\u0425' -> new String[]{"#.#", "#.#", ".#.", "#.#", "#.#"};
+            case 'Y', '\u0423' -> new String[]{"#.#", "#.#", ".##", "..#", "##."};
+            case 'Z' -> new String[]{"###", "..#", ".#.", "#..", "###"};
+            case '\u0411' -> new String[]{"###", "#..", "##.", "#.#", "##."};
+            case '\u0413' -> new String[]{"###", "#..", "#..", "#..", "#.."};
+            case '\u0414' -> new String[]{".##.", ".#.#", ".#.#", "####", "#..#"};
+            case '\u0416' -> new String[]{"#.#.#", "#.#.#", ".###.", "#.#.#", "#.#.#"};
+            case '\u0417' -> new String[]{"##.", "..#", ".#.", "..#", "##."};
+            case '\u0418' -> new String[]{"#..#", "#.##", "##.#", "#..#", "#..#"};
+            case '\u0419' -> new String[]{".#.", "#.#", "#.#", "###", "#.#"};
+            case '\u041b' -> new String[]{".###", ".#.#", ".#.#", ".#.#", "#..#"};
+            case '\u041f' -> new String[]{"###", "#.#", "#.#", "#.#", "#.#"};
+            case '\u0424' -> new String[]{".###.", "#.#.#", ".###.", "..#..", "..#.."};
+            case '\u0426' -> new String[]{"#.#.", "#.#.", "#.#.", "####", "...#"};
+            case '\u0427' -> new String[]{"#.#", "#.#", "###", "..#", "..#"};
+            case '\u0428' -> new String[]{"#.#.#", "#.#.#", "#.#.#", "#.#.#", "#####"};
+            case '\u0429' -> new String[]{"#.#.#.", "#.#.#.", "#.#.#.", "######", ".....#"};
+            case '\u042b' -> new String[]{"#..#", "#..#", "##.#", "#.##", "##.#"};
+            case '\u042c' -> new String[]{"#..", "#..", "##.", "#.#", "##."};
+            case '\u042d' -> new String[]{"##.", "..#", ".##", "..#", "##."};
+            case '\u042e' -> new String[]{"#.###", "#.#.#", "###.#", "#.#.#", "#.###"};
+            case '\u042f' -> new String[]{".##", "#.#", ".##", "#.#", "#.#"};
+            default -> new String[]{".", ".", ".", ".", "."};
+        };
     }
 
     private static void drawSwordIcon(Graphics2D g, int x, int y) {
@@ -819,19 +935,19 @@ public class ResourcePackBuilder {
         g.fillRect(x + 9, y, 5, 2);
     }
 
-    private static void drawCentered(Graphics2D g, String text, int cx, int y, Color color, int size) {
-        g.setFont(new Font(Font.SANS_SERIF, Font.BOLD, size));
+    private static void drawCentered(Graphics2D g, String text, int cx, float y, Color color, float size) {
+        g.setFont(new Font(Font.SANS_SERIF, Font.BOLD, 12).deriveFont(size));
         FontMetrics fm = g.getFontMetrics();
         g.setColor(color);
-        g.drawString(text, cx - fm.stringWidth(text) / 2, y);
+        g.drawString(text, cx - fm.stringWidth(text) / 2f, y);
     }
 
-    private static void drawCenteredShadow(Graphics2D g, String text, int cx, int y, Color color, int size) {
-        g.setFont(new Font(Font.SANS_SERIF, Font.BOLD, size));
+    private static void drawCenteredShadow(Graphics2D g, String text, int cx, float y, Color color, float size) {
+        g.setFont(new Font(Font.SANS_SERIF, Font.BOLD, 12).deriveFont(size));
         FontMetrics fm = g.getFontMetrics();
-        int tx = cx - fm.stringWidth(text) / 2;
+        float tx = cx - fm.stringWidth(text) / 2f;
         g.setColor(new Color(0, 0, 0, 120));
-        g.drawString(text, tx + 1, y + 1);
+        g.drawString(text, tx + 0.8f, y + 0.8f);
         g.setColor(color);
         g.drawString(text, tx, y);
     }

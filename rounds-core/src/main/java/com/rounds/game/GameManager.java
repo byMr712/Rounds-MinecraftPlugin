@@ -577,7 +577,8 @@ public class GameManager implements Listener {
                     data.abyssalTicks++;
                     int remaining = 10 - data.abyssalTicks;
                     if (remaining > 0) {
-                        p.sendTitle("", ChatColor.DARK_PURPLE + "Призыв... " + remaining + "с", 0, 25, 0);
+                        boolean ru = "ru".equalsIgnoreCase(Messages.getLanguageCode());
+                        p.sendTitle("", ChatColor.DARK_PURPLE + (ru ? "Призыв... " + remaining + "с" : "Summoning... " + remaining + "s"), 0, 25, 0);
                     }
                     if (data.abyssalTicks >= 10) {
                         data.abyssalTicks = 0;
@@ -585,7 +586,7 @@ public class GameManager implements Listener {
                     }
                 } else {
                     if (data.abyssalTicks > 0) {
-                        p.sendTitle("", ChatColor.RED + "Призыв сброшен!", 0, 20, 0);
+                        p.sendTitle("", ChatColor.RED + ("ru".equalsIgnoreCase(Messages.getLanguageCode()) ? "Призыв сброшен!" : "Summon cancelled!"), 0, 20, 0);
                     }
                     data.abyssalTicks = 0;
                 }
@@ -654,7 +655,10 @@ public class GameManager implements Listener {
         int phantomCount = Math.max((int) Math.round(data.abyssal), 1);
 
         Location baseLoc = summoner.getLocation().add(0, 3, 0);
-        summoner.sendTitle("", ChatColor.DARK_PURPLE + (phantomCount > 1 ? "Призвано фантомов: " + phantomCount + "!" : "Фантом призван!"), 10, 40, 10);
+        boolean ru = "ru".equalsIgnoreCase(Messages.getLanguageCode());
+        summoner.sendTitle("", ChatColor.DARK_PURPLE + (ru
+                ? (phantomCount > 1 ? "Призвано фантомов: " + phantomCount + "!" : "Фантом призван!")
+                : (phantomCount > 1 ? "Phantoms summoned: " + phantomCount + "!" : "Phantom summoned!")), 10, 40, 10);
         summoner.getWorld().playSound(baseLoc, Sound.ENTITY_ENDER_DRAGON_GROWL, SoundCategory.RECORDS, 0.7f, 0.5f);
 
         for (int i = 0; i < phantomCount; i++) {
@@ -1705,7 +1709,7 @@ public class GameManager implements Listener {
             } else {
                 String specTitle = Messages.get("title.spectator-won", winner.getColor() + "§l", teamName.toLowerCase());
                 if (specTitle.equals("title.spectator-won")) {
-                    specTitle = winner.getColor() + "§lПобедили " + teamName.toLowerCase();
+                    specTitle = winner.getColor() + "§l" + ("ru".equalsIgnoreCase(Messages.getLanguageCode()) ? "Победили " : "Winner: ") + teamName.toLowerCase();
                 }
                 p.sendTitle(specTitle, "", 10, 60, 20);
                 p.playSound(p.getLocation(), Sound.ENTITY_EXPERIENCE_ORB_PICKUP, SoundCategory.RECORDS, 0.7f, 1.0f);
@@ -1894,7 +1898,7 @@ public class GameManager implements Listener {
             } else {
                 String specTitle = Messages.get("title.spectator-won", winner.getColor() + "§l", teamName.toLowerCase());
                 if (specTitle.equals("title.spectator-won")) {
-                    specTitle = winner.getColor() + "§lПобедили " + teamName.toLowerCase();
+                    specTitle = winner.getColor() + "§l" + ("ru".equalsIgnoreCase(Messages.getLanguageCode()) ? "Победили " : "Winner: ") + teamName.toLowerCase();
                 }
                 p.sendTitle(specTitle, "", 10, 100, 20);
                 p.playSound(p.getLocation(), Sound.ENTITY_EXPERIENCE_ORB_PICKUP, SoundCategory.RECORDS, 0.7f, 1.0f);

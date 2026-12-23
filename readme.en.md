@@ -14,7 +14,7 @@ A Minecraft plugin for the competitive mini-game [**ROUNDS**](https://store.stea
 
 ## System Requirements
 
-- **Server: paper/purpur with Minecraft version 1.20.4 - 26.3**
+- **Server: paper/purpur with Minecraft version 1.20.4 - 26.4.1**
 - **Java:** 17+
 - [**PlaceholderAPI**](https://modrinth.com/mod/placeholderapi) and [**TAB**](https://www.curseforge.com/minecraft/mc-mods/tab) (Optional; the plugin itself can also display core data, should you wish to customize things further)
 
@@ -36,14 +36,15 @@ A Minecraft plugin for the competitive mini-game [**ROUNDS**](https://store.stea
   - **Right Click:** Raises shield to deflect bullets and trigger explosive counter-abilities.
   - **Automatic and Manual Reload:** When the magazine is emptied or when pressing the Q key (drop item), the weapon begins reloading with a visual progress bar in the Action Bar (matching original ROUNDS game mechanics).
 - **Card System and Combat Abilities:**
-  - **In-World 3D Card Selection Scene:** Instead of a flat GUI inventory, players experience an interactive 3D semicircular showcase floating in the world via Text Display entities. Cards display their real graphic art through the custom bitmap font: every rarity variation gets its own glyph and texture. Card titles and ability descriptions are drawn directly onto the card face textures, with glowing rarity stars floating above each card (from 1 to 5 stars by tier: Common - 1, Uncommon - 2, Rare - 3, Epic - 4, Legendary - 5). Players approach cards on foot (up to 2.0m forward) for close inspection; client-side barrier flooring and invisible perimeter collision prevent drops off cliffs or onto jump pads. Epic and Legendary cards feature active flame particles, selection is accompanied by carousel animation, and expiring timers trigger automatic random selection without kicking players from the server. All card stands and rarity stars receive forced full brightness (`Display.Brightness(15, 15)`), so textures are not darkened by shaderpacks (Iris/OptiFine); only vanilla entity data is used without changing client gamma, which is compatible with Vulcan.
+  - **In-World 3D Card Selection Scene:** Instead of a flat GUI inventory, players experience an interactive 3D semicircular showcase floating in the world via Text Display entities. Cards display their real graphic art through the custom bitmap font: every rarity variation gets its own glyph and texture. Card titles and ability descriptions are drawn directly onto the card face textures, with glowing rarity stars floating above each card (from 1 to 5 stars by tier: Common - 1, Uncommon - 2, Rare - 3, Epic - 4, Legendary - 5). Players approach cards on foot (up to 2.0m forward) for close inspection; client-side barrier flooring and invisible perimeter collision prevent drops off cliffs or onto jump pads. Epic and Legendary cards feature active flame particles, selection is accompanied by carousel animation, and expiring timers trigger automatic random selection without kicking players from the server. Card stands and rarity stars are strictly isolated per owner (`setVisibleByDefault(false)`, `player.showEntity`, `player.spawnParticle`) so teammates drafting simultaneously never see each other's cards. During the draft timer, role-based player visibility applies: team players see no other players, teamless spectators see everyone, and admins see everyone farther than 5 blocks. For shaderpack compatibility (Iris/OptiFine), the default dark backing box is disabled (`setDefaultBackground(false)`), pure max block light is used (`Display.Brightness(15, 0)`), and temporary client-side `Material.LIGHT` (level 15) blocks are placed around the fan without altering client gamma. Any open inventory is closed automatically when the draft begins.
   - **Official Cross-Version Resource Pack (Rounds-ResourcePack-RU.zip, -EN.zip, -For-Developers.zip):**
     - Localized packs with language text on card faces: `Rounds-ResourcePack-RU.zip`, `Rounds-ResourcePack-EN.zip`, and developer template `Rounds-ResourcePack-For-Developers.zip` (alias `Rounds-ResourcePack.zip`, source textures located in `test-servers/original_mod/cards/ru` and `en`).
     - 236 raster card textures (one per rarity variation) at the standard 160x250 resolution (original art size, no resampling) mapped to the `rounds:default` font (codepoints `0xE000 + familyId*10 + rarity ordinal`). Each variation gets its own texture via the `art` key inside `variations` (e.g. `art: card5-common`). Text is rendered with high-contrast drop shadows without backdrop boxes (`tools/generate_card_textures.py`), with `{0}` placeholders filled from each variation's `values` list, leaving central artwork 100% visible.
     - Dynamic round soundtracks: streamed background music tracks `music1` .. `music4` during combat rounds.
     - Combat sound effects: shield parry sound (`block.ogg`) and saw continuous cutting sound (`saw.ogg`).
     - Vanilla Minecraft background music silencer (32 sound events muted in `assets/minecraft/sounds.json`), preventing audio clashes.
-    - Universal `pack.mcmeta` specification guaranteeing zero compatibility errors across all clients and servers from 1.20.4 to 26.3 (`pack_format: 22`, `supported_formats: [22, 99]`, `min_format: 22`, `max_format: 99`).
+    - Universal `pack.mcmeta` specification guaranteeing zero compatibility errors across all clients and servers from 1.20.4 to 26.4.1 (`pack_format: 22`, `supported_formats: [22, 104]`, `min_format: 22`, `max_format: 104`).
+    - Textured GUI overlays via `rounds:gui` (RU/EN): player action menu (`gui_player_menu.png`), 3-banner stats viewer rendered with a built-in 5px pixel bitmap font (`gui_stats_menu.png`), card viewer bottom bar with `BACK` / `PAGE 1..5` / `EXIT` buttons (`gui_cards_p1..p5.png`), and a 2x enlarged card preview tooltip (`rounds:card_large`). While the player menu or stats view is open with the resource pack loaded, lower inventory items are temporarily saved and hidden, then restored on close, quit, or plugin disable; without the pack, the clean vanilla fallback is used.
     - Cross-platform resource pack builder via Gradle (`./gradlew buildResourcePacks`) and `build-resourcepack.ps1` script into the resourcepacks_builds/ directory.
   - **New Cards and Combat Mechanics:**
     - **Decay:** Buffers all incoming player damage and distributes it as gradual damage-over-time ticks across 4 seconds (softening burst damage and one-shots). Features 4 stacking variations (3, 4, 5, 6 seconds).
@@ -55,7 +56,8 @@ A Minecraft plugin for the competitive mini-game [**ROUNDS**](https://store.stea
   - 5 rarity tiers with configurable weights and card variability.
   - Card compensation: losing teams draft cards between rounds.
   - Configurable card draft timer (`/rdebug cardchoicetime <sec>`) with audio warnings during the final 5 seconds, anvil chime on the final second, and automatic card selection upon expiration.
-  - Interactive card inventory GUI for players (`/rdebug cards show`) and card draft rotation (Wheel).
+  - Interactive card inventory GUI for players (`/rdebug cards show`), player action menu when clicking a name in chat (`/rdebug cards menu <player>`) with buttons for viewing cards or stats (`/rdebug cards stats <player>`), and card draft rotation (Wheel).
+  - Full RU/EN localization for the player menu, stats viewer, card viewer, team labels, and combat titles.
 - **Physical Block Setup:** Special interactive blocks for team selection, lobby, arena zones, spawns, jump pads, and elevator lifts.
 - **Native Smart Bots (Fast NMS Fake Players with 10 Difficulty Levels):** Server-side combat bots for solo practice and duels (`/rdebug bot spawn [name] [team] [1..10]`, `/rbot`).
   - **Dynamic Difficulty (Levels 1..10):** Random level assigned to each bot and rerolled every round (`factor = level / 10.0`).
@@ -532,18 +534,18 @@ The plugin provides a self-contained, cross-platform resource pack infrastructur
 The official plugin resource pack is based on the original resource pack by **ifrit**, with subsequent modifications: restructured layout, added texture variations, adaptive localization (RU/EN), palette quantization, and optimization by **Mr712**.
 
 Card titles and ability descriptions are rendered directly onto card face textures. Separate language-specific packages are generated:
-- `Rounds-ResourcePack-RU.zip`: Card textures with baked Russian translations ([Download from GitHub Releases](https://github.com/byMr712/Rounds-MinecraftPlugin/releases/download/v2.2/Rounds-ResourcePack-RU.zip)).
-- `Rounds-ResourcePack-EN.zip`: Card textures with baked English translations ([Download from GitHub Releases](https://github.com/byMr712/Rounds-MinecraftPlugin/releases/download/v2.2/Rounds-ResourcePack-EN.zip)).
-- `Rounds-ResourcePack-For-Developers.zip` (alias `Rounds-ResourcePack.zip`): Base template pack containing clean, unbaked original card art (without text), allowing other creators to add custom translations and typography ([Download developer base pack from GitHub Releases](https://github.com/byMr712/Rounds-MinecraftPlugin/releases/download/v2.2/Rounds-ResourcePack-For-Developers.zip)).
+- `Rounds-ResourcePack-RU.zip`: Card textures with baked Russian translations ([Download from GitHub Releases](https://github.com/byMr712/Rounds-MinecraftPlugin/releases/download/v2.5/Rounds-ResourcePack-RU.zip)).
+- `Rounds-ResourcePack-EN.zip`: Card textures with baked English translations ([Download from GitHub Releases](https://github.com/byMr712/Rounds-MinecraftPlugin/releases/download/v2.5/Rounds-ResourcePack-EN.zip)).
+- `Rounds-ResourcePack-For-Developers.zip` (alias `Rounds-ResourcePack.zip`): Base template pack containing clean, unbaked original card art (without text), allowing other creators to add custom translations and typography ([Download developer base pack from GitHub Releases](https://github.com/byMr712/Rounds-MinecraftPlugin/releases/download/v2.5/Rounds-ResourcePack-For-Developers.zip)).
 
 Additionally, the in-hand shield model is scaled down: 80% in first person and 70% in third person. Blocking mechanics are unchanged.
 
 The private-use font glyph codepoints (`0xE000` + `familyId`) are identical across all language packs. Players simply activate their preferred language pack in Minecraft settings without requiring any server configuration changes.
 
 Current SHA-1 Checksums:
-- `Rounds-ResourcePack-RU.zip`: `f9ebd1c8c3c83069a7db8b76127d36de2d6548bf`
-- `Rounds-ResourcePack-EN.zip`: `b012c6d8302f31ffde7ed3d0ef39b71a96a1a2f3`
-- `Rounds-ResourcePack-For-Developers.zip`: `279dc1dd996b200e795a893277848cec89fb2c4a`
+- `Rounds-ResourcePack-RU.zip`: `a74cb6273101fb31d43259164d0f01176cf8a04a`
+- `Rounds-ResourcePack-EN.zip`: `aa2bb8bc1336d97930e77d751e09c2c28ea32512`
+- `Rounds-ResourcePack-For-Developers.zip`: `3bab934bb11b55079c158e648224c0c840977fd9`
 
 ### 2. Complete Resource Pack Architecture and Standards
 
@@ -574,7 +576,7 @@ The Rounds resource pack integrates four essential subsystems that render native
      - Sources live in `tools/assets/hud_shaders/<range>/assets/minecraft/shaders/core/`; the `base` directory is written to the pack root, all others become overlays.
      - Inside `main()` the shader decodes the HUD glyph position from the huge `ascent` and brings it back on screen (`DEFAULT_OFFSET 29`).
    - **Version Overlays in `pack.mcmeta`:**
-     - `32..41` (1.20.5-1.21.1), `42..62` (1.21.2-1.21.5), `63..68` (1.21.6-1.21.8), `69..74` (1.21.9-1.21.10), `75..83` (1.21.11), `84..87` (26.1.x), `88..96` (26.2, `core/text.vsh`), `97..99` (26.3, SSO `core/text.vsh`). The base family (`22..31`, 1.20.4) sits at the pack root.
+     - `32..41` (1.20.5-1.21.1), `42..62` (1.21.2-1.21.5), `63..68` (1.21.6-1.21.8), `69..74` (1.21.9-1.21.10), `75..83` (1.21.11), `84..87` (26.1.x), `88..96` (26.2, `core/text.vsh`), `97..99` (26.3, SSO `core/text.vsh`), `100..104` (26.4 / 26.4.1, Vulkan `core/text.vsh` with `#ifdef AFFECTED_BY_FOG_AND_LIGHT`). The base family (`22..31`, 1.20.4) sits at the pack root.
 
 ### 3. Resource Pack Build Instructions
 

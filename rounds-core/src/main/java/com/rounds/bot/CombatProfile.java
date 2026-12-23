@@ -27,10 +27,10 @@ public class CombatProfile {
     static {
         for (int lvl = 1; lvl <= 10; lvl++) {
             double factor = lvl / 10.0;
-            // Enhanced by +10% relative to individual level stats
-            float aimInaccuracy = (float) ((1.2f / factor) * 0.90f);
-            float turnSpeed = (float) ((6.0f + 8.0f * factor) * 1.10f);
-            int minShootCooldown = Math.max(3, (int) Math.round((4 + (1.0 - factor) * 14.0) * 0.90));
+            // Smooth curve: low levels miss visibly, level 10 plays sharply like a strong player.
+            float aimInaccuracy = (float) Math.max(0.22, (1.2 / factor) * (1.15 - 0.85 * factor));
+            float turnSpeed = (float) ((7.0f + 13.0f * factor) * 1.10f);
+            int minShootCooldown = Math.max(2, (int) Math.round((3 + (1.0 - factor) * 13.0) * 0.85));
             double strafeSpeed = (0.12 + 0.04 * factor) * 1.10;
             double maxShootDist = 20.0 + 20.0 * factor;
             double baseSmartChance = (lvl <= 2) ? 0.50 : ((lvl <= 4) ? 0.60 : ((lvl <= 7) ? 0.70 : ((lvl <= 9) ? 0.80 : 0.90)));

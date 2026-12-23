@@ -256,6 +256,17 @@ public final class LearnedBehavior {
                                     double targetAngularSpeedDeg, boolean targetMoving,
                                     boolean onGround, boolean reloading,
                                     double targetHealthRatio, String style) {
+        return suggestAim(distance, yawErrorDeg, pitchErrorDeg, prevYawErrorDeg, prevPitchErrorDeg,
+                prevYawStepDeg, prevPitchStepDeg, targetAngularSpeedDeg, targetMoving,
+                onGround, reloading, targetHealthRatio, style, 0.5);
+    }
+
+    public AimSuggestion suggestAim(double distance, double yawErrorDeg, double pitchErrorDeg,
+                                    double prevYawErrorDeg, double prevPitchErrorDeg,
+                                    double prevYawStepDeg, double prevPitchStepDeg,
+                                    double targetAngularSpeedDeg, boolean targetMoving,
+                                    boolean onGround, boolean reloading,
+                                    double targetHealthRatio, String style, double skillFactor) {
         AimModel model = this.aim;
         if (!isActive() || model == null) return null;
         double[] x = normalize(buildAimFeatures(distance, yawErrorDeg, pitchErrorDeg,
@@ -268,9 +279,12 @@ public final class LearnedBehavior {
         if (!Double.isFinite(yaw) || !Double.isFinite(pitch)) return null;
 
         if (sampleAim && model.residuals2d.length > 0 && aimNoiseScale > 0.0) {
+            double skill = clamp(skillFactor, 0.0, 1.0);
+            // High-level bots keep crisp tracking with much smaller human residual jitter.
+            double levelNoise = 1.0 - 0.80 * skill;
             double[] res = model.residuals2d[ThreadLocalRandom.current().nextInt(model.residuals2d.length)];
-            yaw += res[0] * model.outputScaleDeg * aimNoiseScale;
-            pitch += res[1] * model.outputScaleDeg * aimNoiseScale;
+            yaw += res[0] * model.outputScaleDeg * aimNoiseScale * levelNoise;
+            pitch += res[1] * model.outputScaleDeg * aimNoiseScale * levelNoise;
         }
         yaw = clamp(yaw, -maxTurnDeg, maxTurnDeg);
         pitch = clamp(pitch, -maxTurnDeg * 0.7, maxTurnDeg * 0.7);

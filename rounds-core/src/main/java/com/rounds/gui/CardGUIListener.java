@@ -33,8 +33,15 @@ public class CardGUIListener implements Listener {
     private final RoundsPlugin plugin;
     private final Map<UUID, List<Card>> openGUIs = new ConcurrentHashMap<>();
     private final java.util.Set<UUID> pendingBotChoices = ConcurrentHashMap.newKeySet();
+    private final java.util.Set<UUID> packLoadedPlayers = ConcurrentHashMap.newKeySet();
 
     private static final int SIZE = 27;
+    private static final net.kyori.adventure.key.Key CARD_LARGE_FONT = net.kyori.adventure.key.Key.key("rounds", "card_large");
+    private static final net.kyori.adventure.key.Key GUI_FONT = net.kyori.adventure.key.Key.key("rounds", "gui");
+
+    public boolean hasResourcePack(Player player) {
+        return player != null && packLoadedPlayers.contains(player.getUniqueId());
+    }
 
     public static int[] getCardSlots(int count) {
         if (count <= 0) return new int[0];
@@ -54,6 +61,17 @@ public class CardGUIListener implements Listener {
     public void cleanupPlayer(UUID uuid) {
         openGUIs.remove(uuid);
         pendingBotChoices.remove(uuid);
+        packLoadedPlayers.remove(uuid);
+    }
+
+    @EventHandler
+    public void onResourcePackStatus(org.bukkit.event.player.PlayerResourcePackStatusEvent event) {
+        UUID uuid = event.getPlayer().getUniqueId();
+        switch (event.getStatus()) {
+            case SUCCESSFULLY_LOADED -> packLoadedPlayers.add(uuid);
+            case DECLINED, FAILED_DOWNLOAD, FAILED_RELOAD, INVALID_URL, DISCARDED -> packLoadedPlayers.remove(uuid);
+            default -> {}
+        }
     }
 
     public void open(Player player, List<Card> cards) {
@@ -137,28 +155,20 @@ public class CardGUIListener implements Listener {
                 ItemStack item = card.createItemStack(lang, false);
                 ItemMeta meta = item.getItemMeta();
                 if (meta != null) {
-                    // Embed the resource-pack card glyph directly in the hover tooltip
-                    // (native MC protocol has no server-side inventory hover event).
-                    List<net.kyori.adventure.text.Component> lore = meta.hasLore() && meta.lore() != null
-                            ? new ArrayList<>(meta.lore()) : new ArrayList<>();
                     int cp = card.getGlyphCodepoint();
                     if (card instanceof com.rounds.api.impl.CustomCardAdapter adapter
                             && adapter.getCustomCard().getGlyph() != null) {
                         cp = adapter.getCustomCard().getGlyph();
                     }
                     if (cp > 0) {
-                        lore.add(net.kyori.adventure.text.Component.empty());
-                        lore.add(net.kyori.adventure.text.Component.text(String.valueOf((char) cp))
-                                .font(net.kyori.adventure.key.Key.key("rounds", "default"))
+                        // 2x card glyph as the sole tooltip line (no overlapping description text).
+                        meta.displayName(net.kyori.adventure.text.Component.text(String.valueOf((char) cp))
+                                .font(CARD_LARGE_FONT)
                                 .color(net.kyori.adventure.text.format.NamedTextColor.WHITE)
                                 .decoration(net.kyori.adventure.text.format.TextDecoration.ITALIC, false));
+                        meta.lore(java.util.Collections.emptyList());
+                        meta.addItemFlags(org.bukkit.inventory.ItemFlag.values());
                     }
-                    if (viewer.hasPermission("rounds.admin")) {
-                        lore.add(net.kyori.adventure.text.Component.empty());
-                        lore.add(net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer.legacySection()
-                                .deserialize(Messages.get("card.show-admin-hint")));
-                    }
-                    meta.lore(lore);
                     item.setItemMeta(meta);
                 }
                 inv.setItem(i - startIndex, item);
@@ -223,17 +233,25 @@ public class CardGUIListener implements Listener {
      * Compact choice menu opened when clicking a player's name in the card-picked chat message.
      */
     public void openPlayerMenu(Player viewer, Player target) {
-        String title = "\u00A78[\u00A76Rounds\u00A78] \u00A7f" + target.getName();
-        Inventory inv = Bukkit.createInventory(new PlayerMenuHolder(target.getUniqueId()), 27, title);
-
-        ItemStack border = makePane(Material.GRAY_STAINED_GLASS_PANE);
-        for (int i = 0; i < 27; i++) {
-            inv.setItem(i, border);
+        boolean rp = hasResourcePack(viewer);
+        Inventory inv;
+        if (rp) {
+            net.kyori.adventure.text.Component titleComp = net.kyori.adventure.text.Component.text("\uF008\uE901")
+                    .font(GUI_FONT)
+                    .color(net.kyori.adventure.text.format.NamedTextColor.WHITE);
+            inv = Bukkit.createInventory(new PlayerMenuHolder(target.getUniqueId()), 27, titleComp);
+        } else {
+            String title = "\u00A78[\u00A76Rounds\u00A78] \u00A7f" + target.getName();
+            inv = Bukkit.createInventory(new PlayerMenuHolder(target.getUniqueId()), 27, title);
+            ItemStack border = makePane(Material.GRAY_STAINED_GLASS_PANE);
+            for (int i = 0; i < 27; i++) {
+                inv.setItem(i, border);
+            }
         }
 
-        ItemStack cardsBtn = new ItemStack(Material.BOOK);
-        ItemMeta cm = cardsBtn.getItemMeta();
         int count = plugin.getPlayerDataManager().getData(target).getOwnedCards().size();
+        ItemStack cardsBtn = new ItemStack(rp ? Material.PAPER : Material.BOOK);
+        ItemMeta cm = cardsBtn.getItemMeta();
         cm.setDisplayName(ChatColor.GOLD + "Посмотреть карточки");
         List<String> cl = new ArrayList<>();
         cl.add(ChatColor.GRAY + "Игрок: " + ChatColor.WHITE + target.getName());
@@ -242,9 +260,8 @@ public class CardGUIListener implements Listener {
         cl.add(ChatColor.DARK_GRAY + "Нажмите, чтобы открыть");
         cm.setLore(cl);
         cardsBtn.setItemMeta(cm);
-        inv.setItem(11, cardsBtn);
 
-        ItemStack statsBtn = new ItemStack(Material.COMPASS);
+        ItemStack statsBtn = new ItemStack(rp ? Material.PAPER : Material.COMPASS);
         ItemMeta sm = statsBtn.getItemMeta();
         sm.setDisplayName(ChatColor.AQUA + "Посмотреть статистику");
         List<String> sl = new ArrayList<>();
@@ -254,12 +271,19 @@ public class CardGUIListener implements Listener {
         sl.add(ChatColor.DARK_GRAY + "Нажмите, чтобы открыть");
         sm.setLore(sl);
         statsBtn.setItemMeta(sm);
-        inv.setItem(15, statsBtn);
 
-        ItemStack closeBtn = new ItemStack(Material.BARRIER);
+        ItemStack closeBtn = new ItemStack(rp ? Material.PAPER : Material.BARRIER);
         ItemMeta clm = closeBtn.getItemMeta();
         clm.setDisplayName(ChatColor.RED + "Закрыть");
         closeBtn.setItemMeta(clm);
+
+        if (rp) {
+            for (int s : new int[]{10, 11, 12}) inv.setItem(s, cardsBtn);
+            for (int s : new int[]{14, 15, 16}) inv.setItem(s, statsBtn);
+        } else {
+            inv.setItem(11, cardsBtn);
+            inv.setItem(15, statsBtn);
+        }
         inv.setItem(22, closeBtn);
 
         viewer.openInventory(inv);
@@ -270,13 +294,21 @@ public class CardGUIListener implements Listener {
      */
     public void openStats(Player viewer, Player target) {
         var data = plugin.getPlayerDataManager().getData(target);
-        String title = "\u00A78[\u00A76Rounds\u00A78] \u00A7fСтатистика: " + target.getName();
-        Inventory inv = Bukkit.createInventory(new StatsViewHolder(target.getUniqueId()), 54, title);
-
-        ItemStack dark = makePane(Material.BLACK_STAINED_GLASS_PANE);
-        ItemStack gray = makePane(Material.GRAY_STAINED_GLASS_PANE);
-        for (int i = 0; i < 54; i++) {
-            inv.setItem(i, (i < 9 || i >= 45) ? gray : dark);
+        boolean rp = hasResourcePack(viewer);
+        Inventory inv;
+        if (rp) {
+            net.kyori.adventure.text.Component titleComp = net.kyori.adventure.text.Component.text("\uF008\uE902")
+                    .font(GUI_FONT)
+                    .color(net.kyori.adventure.text.format.NamedTextColor.WHITE);
+            inv = Bukkit.createInventory(new StatsViewHolder(target.getUniqueId()), 54, titleComp);
+        } else {
+            String title = "\u00A78[\u00A76Rounds\u00A78] \u00A7fСтатистика: " + target.getName();
+            inv = Bukkit.createInventory(new StatsViewHolder(target.getUniqueId()), 54, title);
+            ItemStack dark = makePane(Material.BLACK_STAINED_GLASS_PANE);
+            ItemStack gray = makePane(Material.GRAY_STAINED_GLASS_PANE);
+            for (int i = 0; i < 54; i++) {
+                inv.setItem(i, (i < 9 || i >= 45) ? gray : dark);
+            }
         }
 
         // Slot 4: Player header
@@ -479,10 +511,10 @@ public class CardGUIListener implements Listener {
             event.setCancelled(true);
             int rawSlot = event.getRawSlot();
             Player target = Bukkit.getPlayer(menuHolder.getTargetId());
-            if (rawSlot == 11 && target != null) {
+            if ((rawSlot >= 10 && rawSlot <= 12) && target != null) {
                 openShow(player, target, 1);
                 player.playSound(player.getLocation(), org.bukkit.Sound.UI_BUTTON_CLICK, SoundCategory.RECORDS, 0.7f, 1.0f);
-            } else if (rawSlot == 15 && target != null) {
+            } else if ((rawSlot >= 14 && rawSlot <= 16) && target != null) {
                 openStats(player, target);
                 player.playSound(player.getLocation(), org.bukkit.Sound.UI_BUTTON_CLICK, SoundCategory.RECORDS, 0.7f, 1.0f);
             } else if (rawSlot == 22) {

@@ -156,9 +156,9 @@ public class ResourcePackBuilder {
             String mcmeta = "{\n" +
                     "  \"pack\": {\n" +
                     "    \"pack_format\": 22,\n" +
-                    "    \"supported_formats\": [22, 99],\n" +
+                    "    \"supported_formats\": [22, 104],\n" +
                     "    \"min_format\": 22,\n" +
-                    "    \"max_format\": 99,\n" +
+                    "    \"max_format\": 104,\n" +
                     "    \"description\": \"" + desc + "\"\n" +
                     "  },\n" +
                     "  \"overlays\": {\n" +
@@ -170,8 +170,8 @@ public class ResourcePackBuilder {
                     "      {\"formats\": [75, 83], \"min_format\": 75, \"max_format\": 83, \"directory\": \"overlay_75_83\"},\n" +
                     "      {\"formats\": [84, 87], \"min_format\": 84, \"max_format\": 87, \"directory\": \"overlay_84_87\"},\n" +
                     "      {\"formats\": [88, 96], \"min_format\": 88, \"max_format\": 96, \"directory\": \"overlay_88_96\"},\n" +
-                    "      {\"formats\": [97, 99], \"min_format\": 97, \"max_format\": 99, \"directory\": \"overlay_97_99\"},\n" +
-                    "      {\"formats\": [46, 99], \"min_format\": 46, \"max_format\": 99, \"directory\": \"overlay_shield_modern\"}\n" +
+                    "      {\"formats\": [97, 104], \"min_format\": 97, \"max_format\": 104, \"directory\": \"overlay_97_99\"},\n" +
+                    "      {\"formats\": [46, 104], \"min_format\": 46, \"max_format\": 104, \"directory\": \"overlay_shield_modern\"}\n" +
                     "    ]\n" +
                     "  }\n" +
                     "}\n";
@@ -291,6 +291,11 @@ public class ResourcePackBuilder {
 
             String fontJson = "{\n  \"providers\": [\n" + String.join(",\n", providers) + "\n  ]\n}\n";
             writeEntry(zos, written, "assets/rounds/font/default.json", fontJson.getBytes(StandardCharsets.UTF_8));
+            // 2x enlarged card preview font reusing the exact same textures (zero extra PNG size)
+            String largeFontJson = fontJson.replace("\"ascent\": 87, \"height\": 88", "\"ascent\": 170, \"height\": 176");
+            writeEntry(zos, written, "assets/rounds/font/card_large.json", largeFontJson.getBytes(StandardCharsets.UTF_8));
+            // Custom chest GUI overlay textures & font (PlayerMenu 27-slot & StatsView 54-slot)
+            writeCustomGuiAssets(zos, written, lang);
             // NOTE: never write assets/minecraft/font/default.json here — it would replace
             // the vanilla default font providers and break all regular text rendering.
 
@@ -613,6 +618,132 @@ public class ResourcePackBuilder {
                 modernShield.getBytes(StandardCharsets.UTF_8));
         writeEntry(zos, written, "overlay_shield_modern/assets/minecraft/models/item/shield_blocking.json",
                 modernBlocking.getBytes(StandardCharsets.UTF_8));
+    }
+
+    private static void writeCustomGuiAssets(ZipOutputStream zos, Set<String> written, String lang) throws IOException {
+        boolean isEn = "EN".equalsIgnoreCase(lang);
+        writeEntry(zos, written, "assets/rounds/textures/font/gui_player_menu.png", renderPlayerMenuPng(isEn));
+        writeEntry(zos, written, "assets/rounds/textures/font/gui_stats_menu.png", renderStatsMenuPng(isEn));
+        String guiFont = "{\n" +
+                "  \"providers\": [\n" +
+                "    { \"type\": \"space\", \"advances\": { \"\\uF008\": -8, \"\\uF001\": -1 } },\n" +
+                "    { \"type\": \"bitmap\", \"file\": \"rounds:font/gui_player_menu.png\", \"ascent\": 13, \"height\": 166, \"chars\": [\"\\uE901\"] },\n" +
+                "    { \"type\": \"bitmap\", \"file\": \"rounds:font/gui_stats_menu.png\", \"ascent\": 13, \"height\": 222, \"chars\": [\"\\uE902\"] }\n" +
+                "  ]\n" +
+                "}\n";
+        writeEntry(zos, written, "assets/rounds/font/gui.json", guiFont.getBytes(StandardCharsets.UTF_8));
+    }
+
+    private static byte[] renderPlayerMenuPng(boolean isEn) throws IOException {
+        BufferedImage img = new BufferedImage(176, 166, BufferedImage.TYPE_INT_ARGB);
+        Graphics2D g = img.createGraphics();
+        g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_OFF);
+        drawPanel(g, 0, 0, 176, 166, new Color(0xC6, 0xC6, 0xC6), new Color(0xFF, 0xFF, 0xFF), new Color(0x55, 0x55, 0x55));
+        drawPanel(g, 42, 2, 92, 14, new Color(0xD8, 0xD8, 0xD8), new Color(0xFF, 0xFF, 0xFF), new Color(0x70, 0x70, 0x70));
+        drawCentered(g, isEn ? "PLAYER MENU" : "\u041c\u0415\u041d\u042e \u0418\u0413\u0420\u041e\u041a\u0410", 88, 12, new Color(0x2B, 0x2B, 0x2B), 9);
+        // Left big tile: Cards (slots 10-12)
+        drawTile(g, 8, 20, 78, 44, new Color(0xF5, 0xA6, 0x23), new Color(0xFF, 0xCB, 0x5B), new Color(0xB6, 0x6F, 0x0A));
+        drawCardIcon(g, 37, 26);
+        drawCenteredShadow(g, isEn ? "CARDS" : "\u041a\u0410\u0420\u0422\u041e\u0427\u041a\u0418", 47, 58, Color.WHITE, 10);
+        // Right big tile: Stats (slots 14-16)
+        drawTile(g, 90, 20, 78, 44, new Color(0x2B, 0x9E, 0xD8), new Color(0x63, 0xC5, 0xF5), new Color(0x14, 0x64, 0x8F));
+        drawBarsIcon(g, 118, 28);
+        drawCenteredShadow(g, isEn ? "STATS" : "\u0421\u0422\u0410\u0422\u0418\u0421\u0422\u0418\u041a\u0410", 129, 58, Color.WHITE, 10);
+        // Close button strip (slot 22)
+        drawTile(g, 62, 67, 52, 14, new Color(0xC9, 0x45, 0x3C), new Color(0xE8, 0x6E, 0x65), new Color(0x82, 0x24, 0x1E));
+        drawCenteredShadow(g, isEn ? "CLOSE" : "\u0417\u0410\u041a\u0420\u042b\u0422\u042c", 88, 77, Color.WHITE, 8);
+        drawPanel(g, 7, 83, 162, 76, new Color(0xB5, 0xB5, 0xB5), new Color(0x8B, 0x8B, 0x8B), new Color(0xFF, 0xFF, 0xFF));
+        g.dispose();
+        ByteArrayOutputStream baos = new ByteArrayOutputStream();
+        ImageIO.write(img, "PNG", baos);
+        return baos.toByteArray();
+    }
+
+    private static byte[] renderStatsMenuPng(boolean isEn) throws IOException {
+        BufferedImage img = new BufferedImage(176, 222, BufferedImage.TYPE_INT_ARGB);
+        Graphics2D g = img.createGraphics();
+        g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_OFF);
+        drawPanel(g, 0, 0, 176, 222, new Color(0x23, 0x26, 0x2E), new Color(0x45, 0x4B, 0x5A), new Color(0x12, 0x14, 0x18));
+        drawTile(g, 36, 2, 104, 14, new Color(0x32, 0x37, 0x44), new Color(0xF5, 0xA6, 0x23), new Color(0x15, 0x18, 0x1F));
+        drawCenteredShadow(g, isEn ? "PLAYER STATS" : "\u0421\u0422\u0410\u0422\u0418\u0421\u0422\u0418\u041a\u0410", 88, 12, new Color(0xFF, 0xD1, 0x66), 9);
+        drawPanel(g, 7, 47, 162, 26, new Color(0x2D, 0x32, 0x3D), new Color(0x4D, 0x56, 0x68), new Color(0x18, 0x1B, 0x22));
+        drawCentered(g, isEn ? "COMBAT" : "\u0411\u041e\u0415\u0412\u042b\u0415", 88, 44, new Color(0x9E, 0xA8, 0xBC), 7);
+        drawPanel(g, 7, 77, 162, 24, new Color(0x2D, 0x32, 0x3D), new Color(0x3A, 0x8F, 0xC4), new Color(0x18, 0x1B, 0x22));
+        drawPanel(g, 72, 103, 32, 20, new Color(0x2D, 0x32, 0x3D), new Color(0xF5, 0xA6, 0x23), new Color(0x18, 0x1B, 0x22));
+        drawTile(g, 7, 126, 20, 18, new Color(0x46, 0x4E, 0x5E), new Color(0x6C, 0x76, 0x8B), new Color(0x20, 0x24, 0x2C));
+        drawTile(g, 62, 126, 52, 18, new Color(0xD9, 0x8F, 0x1C), new Color(0xF8, 0xBE, 0x52), new Color(0x8C, 0x56, 0x06));
+        drawTile(g, 149, 126, 20, 18, new Color(0xB8, 0x3A, 0x32), new Color(0xE0, 0x62, 0x58), new Color(0x6E, 0x1E, 0x19));
+        drawPanel(g, 7, 147, 162, 68, new Color(0x1B, 0x1E, 0x24), new Color(0x35, 0x3B, 0x47), new Color(0x0E, 0x10, 0x14));
+        g.dispose();
+        ByteArrayOutputStream baos = new ByteArrayOutputStream();
+        ImageIO.write(img, "PNG", baos);
+        return baos.toByteArray();
+    }
+
+    private static void drawPanel(Graphics2D g, int x, int y, int w, int h, Color fill, Color hi, Color lo) {
+        g.setColor(fill);
+        g.fillRect(x, y, w, h);
+        g.setColor(hi);
+        g.fillRect(x, y, w, 1);
+        g.fillRect(x, y, 1, h);
+        g.setColor(lo);
+        g.fillRect(x, y + h - 1, w, 1);
+        g.fillRect(x + w - 1, y, 1, h);
+    }
+
+    private static void drawTile(Graphics2D g, int x, int y, int w, int h, Color fill, Color hi, Color lo) {
+        g.setColor(new Color(0x18, 0x18, 0x18));
+        g.drawRect(x, y, w - 1, h - 1);
+        g.setColor(fill);
+        g.fillRect(x + 1, y + 1, w - 2, h - 2);
+        g.setColor(hi);
+        g.fillRect(x + 1, y + 1, w - 2, 2);
+        g.fillRect(x + 1, y + 1, 1, h - 2);
+        g.setColor(lo);
+        g.fillRect(x + 1, y + h - 3, w - 2, 2);
+    }
+
+    private static void drawCardIcon(Graphics2D g, int x, int y) {
+        g.setColor(new Color(0x4A, 0x2C, 0x05));
+        g.fillRect(x - 1, y + 2, 13, 17);
+        g.setColor(new Color(0xFF, 0xE8, 0xB6));
+        g.fillRect(x, y + 3, 11, 15);
+        g.setColor(new Color(0x4A, 0x2C, 0x05));
+        g.fillRect(x + 6, y - 1, 14, 18);
+        g.setColor(Color.WHITE);
+        g.fillRect(x + 7, y, 12, 16);
+        g.setColor(new Color(0xF5, 0xA6, 0x23));
+        g.fillRect(x + 8, y + 1, 10, 8);
+        g.setColor(new Color(0x2B, 0x3A, 0x4A));
+        g.fillRect(x + 8, y + 11, 10, 4);
+    }
+
+    private static void drawBarsIcon(Graphics2D g, int x, int y) {
+        g.setColor(new Color(0x0E, 0x46, 0x66));
+        g.fillRect(x - 1, y + 14, 24, 2);
+        g.setColor(Color.WHITE);
+        g.fillRect(x + 1, y + 7, 5, 7);
+        g.fillRect(x + 9, y + 2, 5, 12);
+        g.fillRect(x + 17, y + 5, 5, 9);
+        g.setColor(new Color(0xFF, 0xD1, 0x66));
+        g.fillRect(x + 9, y, 5, 2);
+    }
+
+    private static void drawCentered(Graphics2D g, String text, int cx, int y, Color color, int size) {
+        g.setFont(new Font(Font.SANS_SERIF, Font.BOLD, size));
+        FontMetrics fm = g.getFontMetrics();
+        g.setColor(color);
+        g.drawString(text, cx - fm.stringWidth(text) / 2, y);
+    }
+
+    private static void drawCenteredShadow(Graphics2D g, String text, int cx, int y, Color color, int size) {
+        g.setFont(new Font(Font.SANS_SERIF, Font.BOLD, size));
+        FontMetrics fm = g.getFontMetrics();
+        int tx = cx - fm.stringWidth(text) / 2;
+        g.setColor(new Color(0, 0, 0, 120));
+        g.drawString(text, tx + 1, y + 1);
+        g.setColor(color);
+        g.drawString(text, tx, y);
     }
 
     private static void writeEntry(ZipOutputStream zos, Set<String> written, String entryName, byte[] data) throws IOException {

@@ -17,7 +17,7 @@ public class FakeConnection extends ServerGamePacketListenerImpl {
     private final int fakePing;
 
     public FakeConnection(MinecraftServer server, Connection connection, ServerPlayer player, CommonListenerCookie cookie) {
-        this(server, connection, player, cookie, 50 + java.util.concurrent.ThreadLocalRandom.current().nextInt(101));
+        this(server, connection, player, cookie, 20 + (int) Math.round(110.0 * Math.pow(java.util.concurrent.ThreadLocalRandom.current().nextDouble(), 2.67)));
     }
 
     public FakeConnection(MinecraftServer server, Connection connection, ServerPlayer player, CommonListenerCookie cookie, int ping) {

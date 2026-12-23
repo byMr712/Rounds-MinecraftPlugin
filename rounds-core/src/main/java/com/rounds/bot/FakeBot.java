@@ -635,17 +635,17 @@ public class FakeBot {
         }
         boolean reloadingNow = com.rounds.item.GunItem.isReloading(p.getUniqueId());
         LearnedBehavior learned = getPlugin() != null ? getPlugin().getLearnedBehavior() : null;
+        double skill = getSkillFactor();
         LearnedBehavior.AimSuggestion suggestion = learned != null
                 ? learned.suggestAim(featureDistance, dyaw, dpitch,
                         prevAimYawError, prevAimPitchError, prevAimYawStep, prevAimPitchStep,
                         targetAngular, targetMoving, p.isOnGround(), reloadingNow,
-                        targetHealthRatio, getPlaystyle().name())
+                        targetHealthRatio, getPlaystyle().name(), skill)
                 : null;
         if (suggestion != null) {
-            double learnedBlend = learned.getBlend();
-            // Large acquisition flicks and very long shots stay dominated by
-            // the proven heuristic; the learned model is a refinement, not a
-            // replacement for target acquisition.
+            // High-level bots stay tightly locked onto the target rather than letting
+            // average-player MLP residuals pull them off-target.
+            double learnedBlend = learned.getBlend() * (1.0 - 0.75 * skill);
             if (Math.abs(dyaw) > 45.0f || featureDistance > 30.0) {
                 learnedBlend *= 0.25;
             }

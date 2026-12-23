@@ -1583,8 +1583,12 @@ public class BotAI extends BukkitRunnable {
                 bot.getPrevAimYawStep(), bot.getPrevAimPitchStep(),
                 targetAngular, targetMoving, bot.isOnGround(), reloadingNow,
                 targetHealthRatio, getPlaystyle().name());
-        // Calibrated per-frame human probability; small floor prevents permanent stall.
-        double chance = Math.max(0.05, Math.min(0.95, probability));
+        double skill = bot.getSkillFactor();
+        boolean onTarget = Math.abs(yawError) <= 8.0 && Math.abs(pitchError) <= 8.0;
+        // Blend human trigger discipline with skill so level-10 bots fire decisively when lined up.
+        double targetChance = onTarget ? (0.45 + 0.50 * skill) : (0.12 + 0.28 * skill);
+        double chance = probability * (1.0 - skill * 0.70) + targetChance * (skill * 0.70);
+        chance = Math.max(0.08, Math.min(0.96, chance));
         return ThreadLocalRandom.current().nextDouble() < chance;
     }
 

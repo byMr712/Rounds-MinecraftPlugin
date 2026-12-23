@@ -40,7 +40,18 @@ public class CardGUIListener implements Listener {
     private static final net.kyori.adventure.key.Key GUI_FONT = net.kyori.adventure.key.Key.key("rounds", "gui");
 
     public boolean hasResourcePack(Player player) {
-        return player != null && packLoadedPlayers.contains(player.getUniqueId());
+        if (player == null) return false;
+        if (packLoadedPlayers.contains(player.getUniqueId())) return true;
+        // Fallback: server.properties packs finish loading in CONFIGURATION phase before PLAY,
+        // so ask Paper's live status directly when available.
+        try {
+            Object status = player.getClass().getMethod("getResourcePackStatus").invoke(player);
+            if (status == org.bukkit.event.player.PlayerResourcePackStatusEvent.Status.SUCCESSFULLY_LOADED) {
+                packLoadedPlayers.add(player.getUniqueId());
+                return true;
+            }
+        } catch (Throwable ignored) {}
+        return false;
     }
 
     public static int[] getCardSlots(int count) {
@@ -62,6 +73,11 @@ public class CardGUIListener implements Listener {
         openGUIs.remove(uuid);
         pendingBotChoices.remove(uuid);
         packLoadedPlayers.remove(uuid);
+    }
+
+    @EventHandler
+    public void onPlayerQuitPack(org.bukkit.event.player.PlayerQuitEvent event) {
+        packLoadedPlayers.remove(event.getPlayer().getUniqueId());
     }
 
     @EventHandler
@@ -232,16 +248,35 @@ public class CardGUIListener implements Listener {
     /**
      * Compact choice menu opened when clicking a player's name in the card-picked chat message.
      */
+    private static ItemStack invisibleButton(String name, List<String> lore) {
+        ItemStack item = new ItemStack(Material.PAPER);
+        ItemMeta meta = item.getItemMeta();
+        meta.setDisplayName(name);
+        if (lore != null) meta.setLore(lore);
+        meta.setCustomModelData(71200);
+        // Paper 1.21.4+ / 26.x modern item_model component (safe fallback via reflection)
+        try {
+            meta.getClass().getMethod("setItemModel", org.bukkit.NamespacedKey.class)
+                    .invoke(meta, new org.bukkit.NamespacedKey("rounds", "invisible"));
+        } catch (Throwable ignored) {}
+        meta.addItemFlags(org.bukkit.inventory.ItemFlag.values());
+        item.setItemMeta(meta);
+        return item;
+    }
+
     public void openPlayerMenu(Player viewer, Player target) {
         boolean rp = hasResourcePack(viewer);
         Inventory inv;
         if (rp) {
-            net.kyori.adventure.text.Component titleComp = net.kyori.adventure.text.Component.text("\uF008\uE901")
-                    .font(GUI_FONT)
-                    .color(net.kyori.adventure.text.format.NamedTextColor.WHITE);
+            net.kyori.adventure.text.Component titleComp = net.kyori.adventure.text.Component.empty()
+                    .append(net.kyori.adventure.text.Component.text("\uF008\uE901\uF080")
+                            .font(GUI_FONT)
+                            .color(net.kyori.adventure.text.format.NamedTextColor.WHITE))
+                    .append(net.kyori.adventure.text.Component.text("Игрок " + target.getName())
+                            .color(net.kyori.adventure.text.format.NamedTextColor.DARK_GRAY));
             inv = Bukkit.createInventory(new PlayerMenuHolder(target.getUniqueId()), 27, titleComp);
         } else {
-            String title = "\u00A78[\u00A76Rounds\u00A78] \u00A7f" + target.getName();
+            String title = "\u00A78[\u00A76Rounds\u00A78] \u00A7fИгрок " + target.getName();
             inv = Bukkit.createInventory(new PlayerMenuHolder(target.getUniqueId()), 27, title);
             ItemStack border = makePane(Material.GRAY_STAINED_GLASS_PANE);
             for (int i = 0; i < 27; i++) {
@@ -250,41 +285,50 @@ public class CardGUIListener implements Listener {
         }
 
         int count = plugin.getPlayerDataManager().getData(target).getOwnedCards().size();
-        ItemStack cardsBtn = new ItemStack(rp ? Material.PAPER : Material.BOOK);
-        ItemMeta cm = cardsBtn.getItemMeta();
-        cm.setDisplayName(ChatColor.GOLD + "Посмотреть карточки");
-        List<String> cl = new ArrayList<>();
-        cl.add(ChatColor.GRAY + "Игрок: " + ChatColor.WHITE + target.getName());
-        cl.add(ChatColor.GRAY + "Карт в колоде: " + ChatColor.WHITE + count);
-        cl.add("");
-        cl.add(ChatColor.DARK_GRAY + "Нажмите, чтобы открыть");
-        cm.setLore(cl);
-        cardsBtn.setItemMeta(cm);
-
-        ItemStack statsBtn = new ItemStack(rp ? Material.PAPER : Material.COMPASS);
-        ItemMeta sm = statsBtn.getItemMeta();
-        sm.setDisplayName(ChatColor.AQUA + "Посмотреть статистику");
-        List<String> sl = new ArrayList<>();
-        sl.add(ChatColor.GRAY + "Игрок: " + ChatColor.WHITE + target.getName());
-        sl.add(ChatColor.GRAY + "Боевые параметры, щит и эффекты");
-        sl.add("");
-        sl.add(ChatColor.DARK_GRAY + "Нажмите, чтобы открыть");
-        sm.setLore(sl);
-        statsBtn.setItemMeta(sm);
-
-        ItemStack closeBtn = new ItemStack(rp ? Material.PAPER : Material.BARRIER);
-        ItemMeta clm = closeBtn.getItemMeta();
-        clm.setDisplayName(ChatColor.RED + "Закрыть");
-        closeBtn.setItemMeta(clm);
+        List<String> cl = List.of(
+                ChatColor.GRAY + "Игрок: " + ChatColor.WHITE + target.getName(),
+                ChatColor.GRAY + "Карт в колоде: " + ChatColor.WHITE + count,
+                "",
+                ChatColor.DARK_GRAY + "Нажмите, чтобы открыть"
+        );
+        List<String> sl = List.of(
+                ChatColor.GRAY + "Игрок: " + ChatColor.WHITE + target.getName(),
+                ChatColor.GRAY + "Боевые параметры, щит и эффекты",
+                "",
+                ChatColor.DARK_GRAY + "Нажмите, чтобы открыть"
+        );
 
         if (rp) {
-            for (int s : new int[]{10, 11, 12}) inv.setItem(s, cardsBtn);
-            for (int s : new int[]{14, 15, 16}) inv.setItem(s, statsBtn);
+            ItemStack cardsBtn = invisibleButton(ChatColor.GOLD + "Посмотреть карточки", cl);
+            ItemStack statsBtn = invisibleButton(ChatColor.AQUA + "Посмотреть статистику", sl);
+            ItemStack closeBtn = invisibleButton(ChatColor.RED + "Закрыть", List.of());
+            // Entire orange tile (cols 0-3, rows 0-1), blue tile (cols 5-8, rows 0-1),
+            // and full-width close bar (row 2, slots 18-26) are clickable.
+            for (int s : new int[]{0, 1, 2, 3, 9, 10, 11, 12}) inv.setItem(s, cardsBtn);
+            for (int s : new int[]{5, 6, 7, 8, 14, 15, 16, 17}) inv.setItem(s, statsBtn);
+            for (int s = 18; s <= 26; s++) inv.setItem(s, closeBtn);
         } else {
+            ItemStack cardsBtn = new ItemStack(Material.BOOK);
+            ItemMeta cm = cardsBtn.getItemMeta();
+            cm.setDisplayName(ChatColor.GOLD + "Посмотреть карточки");
+            cm.setLore(cl);
+            cardsBtn.setItemMeta(cm);
+
+            ItemStack statsBtn = new ItemStack(Material.COMPASS);
+            ItemMeta sm = statsBtn.getItemMeta();
+            sm.setDisplayName(ChatColor.AQUA + "Посмотреть статистику");
+            sm.setLore(sl);
+            statsBtn.setItemMeta(sm);
+
+            ItemStack closeBtn = new ItemStack(Material.BARRIER);
+            ItemMeta clm = closeBtn.getItemMeta();
+            clm.setDisplayName(ChatColor.RED + "Закрыть");
+            closeBtn.setItemMeta(clm);
+
             inv.setItem(11, cardsBtn);
             inv.setItem(15, statsBtn);
+            inv.setItem(22, closeBtn);
         }
-        inv.setItem(22, closeBtn);
 
         viewer.openInventory(inv);
     }
@@ -511,14 +555,15 @@ public class CardGUIListener implements Listener {
             event.setCancelled(true);
             int rawSlot = event.getRawSlot();
             Player target = Bukkit.getPlayer(menuHolder.getTargetId());
-            if ((rawSlot >= 10 && rawSlot <= 12) && target != null) {
+            int col = rawSlot % 9;
+            if (rawSlot >= 18 && rawSlot <= 26) {
+                player.closeInventory();
+            } else if (rawSlot >= 0 && rawSlot < 18 && col <= 3 && target != null) {
                 openShow(player, target, 1);
                 player.playSound(player.getLocation(), org.bukkit.Sound.UI_BUTTON_CLICK, SoundCategory.RECORDS, 0.7f, 1.0f);
-            } else if ((rawSlot >= 14 && rawSlot <= 16) && target != null) {
+            } else if (rawSlot >= 0 && rawSlot < 18 && col >= 5 && target != null) {
                 openStats(player, target);
                 player.playSound(player.getLocation(), org.bukkit.Sound.UI_BUTTON_CLICK, SoundCategory.RECORDS, 0.7f, 1.0f);
-            } else if (rawSlot == 22) {
-                player.closeInventory();
             }
             return;
         }

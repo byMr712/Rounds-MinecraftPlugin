@@ -27,7 +27,8 @@ $families = @(
     @{ Ver = "1.21.11"; Src = "rendertype_text.vsh"; Out = "overlay_75_83" },
     @{ Ver = "26.1.2";  Src = "rendertype_text.vsh"; Out = "overlay_84_87" },
     @{ Ver = "26.2";    Src = "text.vsh";            Out = "overlay_88_96" },
-    @{ Ver = "26.3";    Src = "text.vsh";            Out = "overlay_97_99" }
+    @{ Ver = "26.3";    Src = "text.vsh";            Out = "overlay_97_99" },
+    @{ Ver = "26.4.1";  Src = "text.vsh";            Out = "overlay_100_104" }
 )
 
 $manifestPath = Join-Path $WorkDir "version_manifest_v2.json"

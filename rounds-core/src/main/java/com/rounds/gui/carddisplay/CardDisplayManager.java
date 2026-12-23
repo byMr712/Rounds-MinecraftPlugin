@@ -583,7 +583,7 @@ public class CardDisplayManager implements Listener {
                 d.setBrightness(new Display.Brightness(15, 0));
                 d.setGlowing(true);
                 d.setGlowColorOverride(rarityColor(card.getRarity()));
-                d.setSeeThrough(false);
+                d.setSeeThrough(true);
                 d.addScoreboardTag("rounds_card_display");
                 d.addScoreboardTag("owner_" + playerId);
             });
@@ -603,7 +603,7 @@ public class CardDisplayManager implements Listener {
                 s.setDefaultBackground(false);
                 s.setBackgroundColor(Color.fromARGB(0, 0, 0, 0));
                 s.setBrightness(new Display.Brightness(15, 0));
-                s.setSeeThrough(false);
+                s.setSeeThrough(true);
                 s.setShadowed(true);
                 s.addScoreboardTag("rounds_card_display");
                 s.addScoreboardTag("owner_" + playerId);

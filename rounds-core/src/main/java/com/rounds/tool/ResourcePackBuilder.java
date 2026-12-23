@@ -170,7 +170,8 @@ public class ResourcePackBuilder {
                     "      {\"formats\": [75, 83], \"min_format\": 75, \"max_format\": 83, \"directory\": \"overlay_75_83\"},\n" +
                     "      {\"formats\": [84, 87], \"min_format\": 84, \"max_format\": 87, \"directory\": \"overlay_84_87\"},\n" +
                     "      {\"formats\": [88, 96], \"min_format\": 88, \"max_format\": 96, \"directory\": \"overlay_88_96\"},\n" +
-                    "      {\"formats\": [97, 104], \"min_format\": 97, \"max_format\": 104, \"directory\": \"overlay_97_99\"},\n" +
+                    "      {\"formats\": [97, 99], \"min_format\": 97, \"max_format\": 99, \"directory\": \"overlay_97_99\"},\n" +
+                    "      {\"formats\": [100, 104], \"min_format\": 100, \"max_format\": 104, \"directory\": \"overlay_100_104\"},\n" +
                     "      {\"formats\": [46, 104], \"min_format\": 46, \"max_format\": 104, \"directory\": \"overlay_shield_modern\"}\n" +
                     "    ]\n" +
                     "  }\n" +
@@ -291,8 +292,9 @@ public class ResourcePackBuilder {
 
             String fontJson = "{\n  \"providers\": [\n" + String.join(",\n", providers) + "\n  ]\n}\n";
             writeEntry(zos, written, "assets/rounds/font/default.json", fontJson.getBytes(StandardCharsets.UTF_8));
-            // 2x enlarged card preview font reusing the exact same textures (zero extra PNG size)
-            String largeFontJson = fontJson.replace("\"ascent\": 87, \"height\": 88", "\"ascent\": 170, \"height\": 176");
+            // Enlarged card preview font reusing the exact same textures (zero extra PNG size).
+            // Low ascent extends the card downward from the tooltip baseline so it stays on screen.
+            String largeFontJson = fontJson.replace("\"ascent\": 87, \"height\": 88", "\"ascent\": 8, \"height\": 140");
             writeEntry(zos, written, "assets/rounds/font/card_large.json", largeFontJson.getBytes(StandardCharsets.UTF_8));
             // Custom chest GUI overlay textures & font (PlayerMenu 27-slot & StatsView 54-slot)
             writeCustomGuiAssets(zos, written, lang);
@@ -626,33 +628,47 @@ public class ResourcePackBuilder {
         writeEntry(zos, written, "assets/rounds/textures/font/gui_stats_menu.png", renderStatsMenuPng(isEn));
         String guiFont = "{\n" +
                 "  \"providers\": [\n" +
-                "    { \"type\": \"space\", \"advances\": { \"\\uF008\": -8, \"\\uF001\": -1 } },\n" +
+                "    { \"type\": \"space\", \"advances\": { \"\\uF008\": -8, \"\\uF001\": -1, \"\\uF080\": -128 } },\n" +
                 "    { \"type\": \"bitmap\", \"file\": \"rounds:font/gui_player_menu.png\", \"ascent\": 13, \"height\": 166, \"chars\": [\"\\uE901\"] },\n" +
                 "    { \"type\": \"bitmap\", \"file\": \"rounds:font/gui_stats_menu.png\", \"ascent\": 13, \"height\": 222, \"chars\": [\"\\uE902\"] }\n" +
                 "  ]\n" +
                 "}\n";
         writeEntry(zos, written, "assets/rounds/font/gui.json", guiFont.getBytes(StandardCharsets.UTF_8));
+
+        // 16x16 fully transparent item texture for invisible clickable GUI hitboxes (no paper icons).
+        BufferedImage invImg = new BufferedImage(16, 16, BufferedImage.TYPE_INT_ARGB);
+        ByteArrayOutputStream invBaos = new ByteArrayOutputStream();
+        ImageIO.write(invImg, "PNG", invBaos);
+        writeEntry(zos, written, "assets/rounds/textures/item/invisible.png", invBaos.toByteArray());
+        String invModel = "{\n  \"parent\": \"minecraft:item/generated\",\n  \"textures\": { \"layer0\": \"rounds:item/invisible\" }\n}\n";
+        writeEntry(zos, written, "assets/rounds/models/item/invisible.json", invModel.getBytes(StandardCharsets.UTF_8));
+        // Modern item definition (1.21.4+ / 26.x)
+        String invItemDef = "{\n  \"model\": { \"type\": \"minecraft:model\", \"model\": \"rounds:item/invisible\" }\n}\n";
+        writeEntry(zos, written, "assets/rounds/items/invisible.json", invItemDef.getBytes(StandardCharsets.UTF_8));
+        // Legacy override (1.20.4 - 1.21.3) via paper custom_model_data 71200
+        String paperOverride = "{\n  \"parent\": \"minecraft:item/generated\",\n  \"textures\": { \"layer0\": \"minecraft:item/paper\" },\n  \"overrides\": [\n    { \"predicate\": { \"custom_model_data\": 71200 }, \"model\": \"rounds:item/invisible\" }\n  ]\n}\n";
+        writeEntry(zos, written, "assets/minecraft/models/item/paper.json", paperOverride.getBytes(StandardCharsets.UTF_8));
     }
 
     private static byte[] renderPlayerMenuPng(boolean isEn) throws IOException {
         BufferedImage img = new BufferedImage(176, 166, BufferedImage.TYPE_INT_ARGB);
         Graphics2D g = img.createGraphics();
         g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_OFF);
-        drawPanel(g, 0, 0, 176, 166, new Color(0xC6, 0xC6, 0xC6), new Color(0xFF, 0xFF, 0xFF), new Color(0x55, 0x55, 0x55));
-        drawPanel(g, 42, 2, 92, 14, new Color(0xD8, 0xD8, 0xD8), new Color(0xFF, 0xFF, 0xFF), new Color(0x70, 0x70, 0x70));
-        drawCentered(g, isEn ? "PLAYER MENU" : "\u041c\u0415\u041d\u042e \u0418\u0413\u0420\u041e\u041a\u0410", 88, 12, new Color(0x2B, 0x2B, 0x2B), 9);
-        // Left big tile: Cards (slots 10-12)
-        drawTile(g, 8, 20, 78, 44, new Color(0xF5, 0xA6, 0x23), new Color(0xFF, 0xCB, 0x5B), new Color(0xB6, 0x6F, 0x0A));
-        drawCardIcon(g, 37, 26);
-        drawCenteredShadow(g, isEn ? "CARDS" : "\u041a\u0410\u0420\u0422\u041e\u0427\u041a\u0418", 47, 58, Color.WHITE, 10);
-        // Right big tile: Stats (slots 14-16)
-        drawTile(g, 90, 20, 78, 44, new Color(0x2B, 0x9E, 0xD8), new Color(0x63, 0xC5, 0xF5), new Color(0x14, 0x64, 0x8F));
-        drawBarsIcon(g, 118, 28);
-        drawCenteredShadow(g, isEn ? "STATS" : "\u0421\u0422\u0410\u0422\u0418\u0421\u0422\u0418\u041a\u0410", 129, 58, Color.WHITE, 10);
-        // Close button strip (slot 22)
-        drawTile(g, 62, 67, 52, 14, new Color(0xC9, 0x45, 0x3C), new Color(0xE8, 0x6E, 0x65), new Color(0x82, 0x24, 0x1E));
-        drawCenteredShadow(g, isEn ? "CLOSE" : "\u0417\u0410\u041a\u0420\u042b\u0422\u042c", 88, 77, Color.WHITE, 8);
-        drawPanel(g, 7, 83, 162, 76, new Color(0xB5, 0xB5, 0xB5), new Color(0x8B, 0x8B, 0x8B), new Color(0xFF, 0xFF, 0xFF));
+        // Light vanilla-style outer frame
+        drawPanel(g, 0, 0, 176, 76, new Color(0xC6, 0xC6, 0xC6), new Color(0xFF, 0xFF, 0xFF), new Color(0x55, 0x55, 0x55));
+        // Title badge
+        drawPanel(g, 42, 2, 92, 13, new Color(0xDC, 0xDC, 0xDC), new Color(0xFF, 0xFF, 0xFF), new Color(0x70, 0x70, 0x70));
+        // Left big tile: Cards -> covers rows 0-1, cols 0-3 (x=7..85, y=17..52)
+        drawTile(g, 7, 17, 78, 35, new Color(0xF5, 0xA6, 0x23), new Color(0xFF, 0xCB, 0x5B), new Color(0xB6, 0x6F, 0x0A));
+        drawCardIcon(g, 36, 20);
+        drawCenteredShadow(g, isEn ? "CARDS" : "\u041a\u0410\u0420\u0422\u041e\u0427\u041a\u0418", 46, 48, Color.WHITE, 9);
+        // Right big tile: Stats -> covers rows 0-1, cols 5-8 (x=91..169, y=17..52)
+        drawTile(g, 91, 17, 78, 35, new Color(0x2B, 0x9E, 0xD8), new Color(0x63, 0xC5, 0xF5), new Color(0x14, 0x64, 0x8F));
+        drawBarsIcon(g, 119, 21);
+        drawCenteredShadow(g, isEn ? "STATS" : "\u0421\u0422\u0410\u0422\u0418\u0421\u0422\u0418\u041a\u0410", 130, 48, Color.WHITE, 9);
+        // Full-width red close bar under both tiles -> covers row 2, slots 18-26 (x=7..169, y=54..70)
+        drawTile(g, 7, 54, 162, 16, new Color(0xC9, 0x45, 0x3C), new Color(0xE8, 0x6E, 0x65), new Color(0x82, 0x24, 0x1E));
+        drawCenteredShadow(g, isEn ? "CLOSE" : "\u0417\u0410\u041a\u0420\u042b\u0422\u042c", 88, 65, Color.WHITE, 9);
         g.dispose();
         ByteArrayOutputStream baos = new ByteArrayOutputStream();
         ImageIO.write(img, "PNG", baos);
@@ -663,21 +679,95 @@ public class ResourcePackBuilder {
         BufferedImage img = new BufferedImage(176, 222, BufferedImage.TYPE_INT_ARGB);
         Graphics2D g = img.createGraphics();
         g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_OFF);
-        drawPanel(g, 0, 0, 176, 222, new Color(0x23, 0x26, 0x2E), new Color(0x45, 0x4B, 0x5A), new Color(0x12, 0x14, 0x18));
-        drawTile(g, 36, 2, 104, 14, new Color(0x32, 0x37, 0x44), new Color(0xF5, 0xA6, 0x23), new Color(0x15, 0x18, 0x1F));
-        drawCenteredShadow(g, isEn ? "PLAYER STATS" : "\u0421\u0422\u0410\u0422\u0418\u0421\u0422\u0418\u041a\u0410", 88, 12, new Color(0xFF, 0xD1, 0x66), 9);
-        drawPanel(g, 7, 47, 162, 26, new Color(0x2D, 0x32, 0x3D), new Color(0x4D, 0x56, 0x68), new Color(0x18, 0x1B, 0x22));
-        drawCentered(g, isEn ? "COMBAT" : "\u0411\u041e\u0415\u0412\u042b\u0415", 88, 44, new Color(0x9E, 0xA8, 0xBC), 7);
-        drawPanel(g, 7, 77, 162, 24, new Color(0x2D, 0x32, 0x3D), new Color(0x3A, 0x8F, 0xC4), new Color(0x18, 0x1B, 0x22));
-        drawPanel(g, 72, 103, 32, 20, new Color(0x2D, 0x32, 0x3D), new Color(0xF5, 0xA6, 0x23), new Color(0x18, 0x1B, 0x22));
-        drawTile(g, 7, 126, 20, 18, new Color(0x46, 0x4E, 0x5E), new Color(0x6C, 0x76, 0x8B), new Color(0x20, 0x24, 0x2C));
-        drawTile(g, 62, 126, 52, 18, new Color(0xD9, 0x8F, 0x1C), new Color(0xF8, 0xBE, 0x52), new Color(0x8C, 0x56, 0x06));
-        drawTile(g, 149, 126, 20, 18, new Color(0xB8, 0x3A, 0x32), new Color(0xE0, 0x62, 0x58), new Color(0x6E, 0x1E, 0x19));
-        drawPanel(g, 7, 147, 162, 68, new Color(0x1B, 0x1E, 0x24), new Color(0x35, 0x3B, 0x47), new Color(0x0E, 0x10, 0x14));
+        // Light frame matching Player Menu, transparent below y=130
+        drawPanel(g, 0, 0, 176, 130, new Color(0xC6, 0xC6, 0xC6), new Color(0xFF, 0xFF, 0xFF), new Color(0x55, 0x55, 0x55));
+        // Header badge
+        drawPanel(g, 38, 2, 100, 13, new Color(0xDC, 0xDC, 0xDC), new Color(0xFF, 0xFF, 0xFF), new Color(0x70, 0x70, 0x70));
+        drawCentered(g, isEn ? "PLAYER STATS" : "\u0421\u0422\u0410\u0422\u0418\u0421\u0422\u0418\u041a\u0410", 88, 12, new Color(0x2B, 0x2B, 0x2B), 8);
+
+        // 3 parallel vertical banners: Attack (red), Defense (blue), Bullets (gold)
+        int by = 18, bh = 86, bw = 52;
+        // Banner 1: Attack
+        drawTile(g, 7, by, bw, bh, new Color(0xD9, 0x4E, 0x45), new Color(0xF2, 0x7C, 0x74), new Color(0x93, 0x2A, 0x24));
+        drawSwordIcon(g, 25, by + 6);
+        drawCenteredShadow(g, isEn ? "ATTACK" : "\u0410\u0422\u0410\u041a\u0410", 33, by + 35, Color.WHITE, 7);
+        g.setColor(new Color(0, 0, 0, 70));
+        g.fillRect(11, by + 39, bw - 8, 1);
+        drawCenteredShadow(g, isEn ? "Damage" : "\u0423\u0440\u043e\u043d", 33, by + 51, new Color(0xFF, 0xF0, 0xEE), 6);
+        drawCenteredShadow(g, isEn ? "Atk speed" : "\u0421\u043a\u043e\u0440. \u0430\u0442\u0430\u043a\u0438", 33, by + 63, new Color(0xFF, 0xF0, 0xEE), 6);
+        drawCenteredShadow(g, isEn ? "Ammo" : "\u041f\u0430\u0442\u0440\u043e\u043d\u044b", 33, by + 75, new Color(0xFF, 0xF0, 0xEE), 6);
+
+        // Banner 2: Defense
+        drawTile(g, 62, by, bw, bh, new Color(0x2B, 0x9E, 0xD8), new Color(0x63, 0xC5, 0xF5), new Color(0x14, 0x64, 0x8F));
+        drawShieldIcon(g, 80, by + 6);
+        drawCenteredShadow(g, isEn ? "DEFENSE" : "\u0417\u0410\u0429\u0418\u0422\u0410", 88, by + 35, Color.WHITE, 7);
+        g.setColor(new Color(0, 0, 0, 70));
+        g.fillRect(66, by + 39, bw - 8, 1);
+        drawCenteredShadow(g, isEn ? "Health" : "\u0417\u0434\u043e\u0440\u043e\u0432\u044c\u0435", 88, by + 51, new Color(0xEA, 0xF7, 0xFF), 6);
+        drawCenteredShadow(g, isEn ? "Shield" : "\u0429\u0438\u0442", 88, by + 63, new Color(0xEA, 0xF7, 0xFF), 6);
+        drawCenteredShadow(g, isEn ? "Shield CD" : "\u041a\u0414 \u0449\u0438\u0442\u0430", 88, by + 75, new Color(0xEA, 0xF7, 0xFF), 6);
+
+        // Banner 3: Bullets
+        drawTile(g, 117, by, bw, bh, new Color(0xF5, 0xA6, 0x23), new Color(0xFF, 0xCB, 0x5B), new Color(0xB6, 0x6F, 0x0A));
+        drawArrowIcon(g, 135, by + 6);
+        drawCenteredShadow(g, isEn ? "BULLETS" : "\u041f\u0423\u041b\u0418", 143, by + 35, Color.WHITE, 7);
+        g.setColor(new Color(0, 0, 0, 70));
+        g.fillRect(121, by + 39, bw - 8, 1);
+        drawCenteredShadow(g, isEn ? "Reload" : "\u041f\u0435\u0440\u0435\u0437\u0430\u0440.", 143, by + 51, new Color(0xFF, 0xF7, 0xE6), 6);
+        drawCenteredShadow(g, isEn ? "Speed" : "\u0421\u043a\u043e\u0440\u043e\u0441\u0442\u044c", 143, by + 63, new Color(0xFF, 0xF7, 0xE6), 6);
+        drawCenteredShadow(g, isEn ? "Bounce" : "\u041e\u0442\u0441\u043a\u043e\u043a\u0438", 143, by + 75, new Color(0xFF, 0xF7, 0xE6), 6);
+
+        // Bottom control buttons (row 5: y=107..125, slots 45, 49, 53)
+        drawTile(g, 7, 107, 46, 17, new Color(0x8E, 0x96, 0xA4), new Color(0xB8, 0xBF, 0xCB), new Color(0x56, 0x5D, 0x69));
+        drawCenteredShadow(g, isEn ? "BACK" : "\u041d\u0410\u0417\u0410\u0414", 30, 118, Color.WHITE, 7);
+        drawTile(g, 62, 107, 52, 17, new Color(0xF5, 0xA6, 0x23), new Color(0xFF, 0xCB, 0x5B), new Color(0xB6, 0x6F, 0x0A));
+        drawCenteredShadow(g, isEn ? "CARDS" : "\u041a\u0410\u0420\u0422\u042b", 88, 118, Color.WHITE, 7);
+        drawTile(g, 123, 107, 46, 17, new Color(0xC9, 0x45, 0x3C), new Color(0xE8, 0x6E, 0x65), new Color(0x82, 0x24, 0x1E));
+        drawCenteredShadow(g, isEn ? "CLOSE" : "\u0417\u0410\u041a\u0420\u042b\u0422\u042c", 146, 118, Color.WHITE, 7);
         g.dispose();
         ByteArrayOutputStream baos = new ByteArrayOutputStream();
         ImageIO.write(img, "PNG", baos);
         return baos.toByteArray();
+    }
+
+    private static void drawSwordIcon(Graphics2D g, int x, int y) {
+        g.setColor(new Color(0x5A, 0x1A, 0x16));
+        g.fillRect(x + 11, y + 1, 4, 4);
+        g.setColor(Color.WHITE);
+        for (int i = 0; i < 9; i++) {
+            g.fillRect(x + 11 - i, y + 2 + i, 3, 3);
+        }
+        g.setColor(new Color(0xFF, 0xD1, 0x66));
+        g.fillRect(x + 2, y + 10, 8, 2);
+        g.fillRect(x + 4, y + 8, 2, 6);
+        g.setColor(new Color(0x5C, 0x38, 0x1E));
+        g.fillRect(x + 1, y + 13, 3, 3);
+    }
+
+    private static void drawShieldIcon(Graphics2D g, int x, int y) {
+        g.setColor(new Color(0x0E, 0x46, 0x66));
+        g.fillRect(x + 1, y + 1, 14, 10);
+        g.fillRect(x + 3, y + 11, 10, 3);
+        g.fillRect(x + 5, y + 14, 6, 2);
+        g.setColor(Color.WHITE);
+        g.fillRect(x + 2, y + 2, 12, 8);
+        g.fillRect(x + 4, y + 10, 8, 3);
+        g.fillRect(x + 6, y + 13, 4, 2);
+        g.setColor(new Color(0x63, 0xC5, 0xF5));
+        g.fillRect(x + 4, y + 4, 8, 4);
+    }
+
+    private static void drawArrowIcon(Graphics2D g, int x, int y) {
+        g.setColor(new Color(0x6E, 0x43, 0x05));
+        g.fillRect(x + 9, y + 1, 5, 5);
+        g.setColor(Color.WHITE);
+        for (int i = 0; i < 8; i++) {
+            g.fillRect(x + 10 - i, y + 3 + i, 2, 2);
+        }
+        g.fillRect(x + 8, y + 2, 5, 2);
+        g.fillRect(x + 11, y + 2, 2, 5);
+        g.setColor(new Color(0xFF, 0xF2, 0xCC));
+        g.fillRect(x + 1, y + 11, 4, 4);
     }
 
     private static void drawPanel(Graphics2D g, int x, int y, int w, int h, Color fill, Color hi, Color lo) {

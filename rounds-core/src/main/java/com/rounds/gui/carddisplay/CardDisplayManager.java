@@ -73,6 +73,9 @@ public class CardDisplayManager implements Listener {
     private static final double CARD_HALF_HEIGHT = 1.16 * CARD_SCALE;
     private static final Key CARD_FONT = Key.key("rounds", "default");
 
+    private static final double ADMIN_HIDE_RADIUS_SQ = 25.0; // 5 blocks
+    private BukkitTask visibilityTask;
+
     public CardDisplayManager(RoundsPlugin plugin) {
         this.plugin = plugin;
     }
@@ -85,7 +88,8 @@ public class CardDisplayManager implements Listener {
         Scene scene = new Scene(player, cards);
         scenes.put(player.getUniqueId(), scene);
         scene.begin();
-        hideOtherPlayers(player);
+        ensureVisibilityTask();
+        updateDraftVisibility();
     }
 
     public void close(Player player) {
@@ -126,9 +130,11 @@ public class CardDisplayManager implements Listener {
     }
 
     public void closeAll() {
+        stopVisibilityTask();
         for (UUID uuid : new ArrayList<>(scenes.keySet())) {
             cleanupPlayer(uuid);
         }
+        restoreAllPlayerVisibility();
         for (org.bukkit.World w : Bukkit.getWorlds()) {
             for (TextDisplay td : w.getEntitiesByClass(TextDisplay.class)) {
                 if (td.getScoreboardTags().contains("rounds_card_display")) {
@@ -158,8 +164,13 @@ public class CardDisplayManager implements Listener {
         }
         Player p = Bukkit.getPlayer(uuid);
         if (p != null) {
-            showOtherPlayers(p);
             p.sendActionBar(Component.empty());
+        }
+        if (isDraftPhaseActive()) {
+            updateDraftVisibility();
+        } else {
+            stopVisibilityTask();
+            restoreAllPlayerVisibility();
         }
         for (org.bukkit.World w : Bukkit.getWorlds()) {
             for (TextDisplay td : w.getEntitiesByClass(TextDisplay.class)) {
@@ -170,27 +181,101 @@ public class CardDisplayManager implements Listener {
         }
     }
 
-    private void hideOtherPlayers(Player viewer) {
-        for (Player other : Bukkit.getOnlinePlayers()) {
-            if (other.getUniqueId().equals(viewer.getUniqueId())) continue;
-            try {
-                viewer.hideEntity(plugin, other);
-            } catch (Throwable t) {
-                viewer.hidePlayer(plugin, other);
+    private boolean isDraftPhaseActive() {
+        return plugin.getGameManager() != null
+                && plugin.getGameManager().isGameStarted()
+                && plugin.getGameManager().getState() == com.rounds.game.GameManager.GameState.CARDS;
+    }
+
+    private boolean isAdmin(Player p) {
+        return p.isOp() || p.hasPermission("admin.rounds") || p.hasPermission("rounds.admin");
+    }
+
+    private boolean isSpectatorNoTeam(Player p) {
+        if (plugin.getTeamManager() == null) return false;
+        return plugin.getTeamManager().getPlayerTeam(p.getUniqueId()) == null;
+    }
+
+    private void ensureVisibilityTask() {
+        if (visibilityTask != null) return;
+        visibilityTask = new BukkitRunnable() {
+            @Override
+            public void run() {
+                if (!isDraftPhaseActive() && scenes.isEmpty()) {
+                    stopVisibilityTask();
+                    restoreAllPlayerVisibility();
+                    return;
+                }
+                updateDraftVisibility();
+            }
+        }.runTaskTimer(plugin, 5L, 5L);
+    }
+
+    private void stopVisibilityTask() {
+        if (visibilityTask != null) {
+            visibilityTask.cancel();
+            visibilityTask = null;
+        }
+    }
+
+    /**
+     * Draft visibility rules while the card-pick timer is running:
+     * - Regular players (with a team) cannot see any other players.
+     * - Spectators without a team (NONE) can see everyone.
+     * - Admins can see everyone except players closer than 5 blocks.
+     */
+    private void updateDraftVisibility() {
+        List<Player> online = new ArrayList<>(Bukkit.getOnlinePlayers());
+        for (Player viewer : online) {
+            boolean viewerAdmin = isAdmin(viewer);
+            boolean viewerSpecNoTeam = isSpectatorNoTeam(viewer);
+            for (Player target : online) {
+                if (viewer.getUniqueId().equals(target.getUniqueId())) continue;
+                boolean shouldSee;
+                if (viewerAdmin) {
+                    boolean tooClose = viewer.getWorld().equals(target.getWorld())
+                            && viewer.getLocation().distanceSquared(target.getLocation()) < ADMIN_HIDE_RADIUS_SQ;
+                    shouldSee = !tooClose;
+                } else if (viewerSpecNoTeam) {
+                    shouldSee = true;
+                } else {
+                    shouldSee = false;
+                }
+                if (shouldSee) {
+                    showPlayerSafe(viewer, target);
+                } else {
+                    hidePlayerSafe(viewer, target);
+                }
             }
         }
     }
 
-    private void showOtherPlayers(Player viewer) {
-        for (Player other : Bukkit.getOnlinePlayers()) {
-            if (other.getUniqueId().equals(viewer.getUniqueId())) continue;
-            try {
-                viewer.showEntity(plugin, other);
-            } catch (Throwable ignored) {}
-            try {
-                viewer.showPlayer(plugin, other);
-            } catch (Throwable ignored) {}
+    private void restoreAllPlayerVisibility() {
+        List<Player> online = new ArrayList<>(Bukkit.getOnlinePlayers());
+        for (Player viewer : online) {
+            for (Player target : online) {
+                if (!viewer.getUniqueId().equals(target.getUniqueId())) {
+                    showPlayerSafe(viewer, target);
+                }
+            }
         }
+    }
+
+    private void hidePlayerSafe(Player viewer, Player target) {
+        try {
+            viewer.hideEntity(plugin, target);
+        } catch (Throwable t) {
+            viewer.hidePlayer(plugin, target);
+        }
+    }
+
+    private void showPlayerSafe(Player viewer, Player target) {
+        try {
+            viewer.showEntity(plugin, target);
+        } catch (Throwable ignored) {}
+        try {
+            viewer.showPlayer(plugin, target);
+        } catch (Throwable ignored) {}
     }
 
     /**
@@ -241,6 +326,10 @@ public class CardDisplayManager implements Listener {
             cleanupPlayer(player.getUniqueId());
         }
         hideAllCardDisplaysFrom(player);
+        if (isDraftPhaseActive()) {
+            ensureVisibilityTask();
+            updateDraftVisibility();
+        }
     }
 
     @EventHandler(priority = EventPriority.LOWEST)

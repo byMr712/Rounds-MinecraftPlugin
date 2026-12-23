@@ -937,6 +937,14 @@ public class DebugCommands implements CommandExecutor, TabCompleter {
                 handleCardsShow(sender, args);
                 return;
             }
+            if (args[1].equalsIgnoreCase("menu")) {
+                handleCardsMenu(sender, args);
+                return;
+            }
+            if (args[1].equalsIgnoreCase("stats")) {
+                handleCardsStats(sender, args);
+                return;
+            }
             sender.sendMessage(ChatColor.RED + Messages.get("command.no-permission"));
             return;
         }
@@ -949,9 +957,49 @@ public class DebugCommands implements CommandExecutor, TabCompleter {
         switch (args[1].toLowerCase()) {
             case "reload" -> handleCardsReload(sender);
             case "show" -> handleCardsShow(sender, args);
+            case "menu" -> handleCardsMenu(sender, args);
+            case "stats" -> handleCardsStats(sender, args);
             case "add" -> handleCardsAdd(sender, args);
             default -> sender.sendMessage(ChatColor.RED + Messages.get("debug.unknown-command", args[0] + " " + args[1]));
         }
+    }
+
+    private Player resolveTargetPlayer(CommandSender sender, String[] args) {
+        if (args.length < 3) {
+            return (sender instanceof Player p) ? p : null;
+        }
+        Player target = Bukkit.getPlayer(args[2]);
+        if (target == null && plugin.getBotManager() != null) {
+            var bot = plugin.getBotManager().getBot(args[2]);
+            if (bot != null) target = bot.getBukkitPlayer();
+        }
+        return target;
+    }
+
+    private void handleCardsMenu(CommandSender sender, String[] args) {
+        if (!(sender instanceof Player viewer)) {
+            sender.sendMessage(ChatColor.RED + Messages.get("command.must-be-player"));
+            return;
+        }
+        Player target = resolveTargetPlayer(sender, args);
+        if (target == null) {
+            sender.sendMessage(ChatColor.RED + Messages.get("debug.player-not-found", args.length >= 3 ? args[2] : "you"));
+            return;
+        }
+        plugin.getCardGUI().openPlayerMenu(viewer, target);
+    }
+
+    private void handleCardsStats(CommandSender sender, String[] args) {
+        if (!(sender instanceof Player viewer)) {
+            sender.sendMessage(ChatColor.RED + Messages.get("command.must-be-player"));
+            return;
+        }
+        Player target = resolveTargetPlayer(sender, args);
+        if (target == null) {
+            sender.sendMessage(ChatColor.RED + Messages.get("debug.player-not-found", args.length >= 3 ? args[2] : "you"));
+            return;
+        }
+        plugin.getCardGUI().openStats(viewer, target);
     }
 
     private void handleCardsReload(CommandSender sender) {

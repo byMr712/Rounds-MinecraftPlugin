@@ -133,16 +133,33 @@ public class CardGUIListener implements Listener {
             int startIndex = (curPage - 1) * pageSize;
             int endIndex = Math.min(startIndex + pageSize, owned.size());
             for (int i = startIndex; i < endIndex; i++) {
-                ItemStack item = owned.get(i).createItemStack(lang, false);
-                if (viewer.hasPermission("rounds.admin")) {
-                    ItemMeta meta = item.getItemMeta();
-                    if (meta != null) {
-                        List<String> lore = meta.hasLore() ? new ArrayList<>(meta.getLore()) : new ArrayList<>();
-                        lore.add("");
-                        lore.add(Messages.get("card.show-admin-hint"));
-                        meta.setLore(lore);
-                        item.setItemMeta(meta);
+                Card card = owned.get(i);
+                ItemStack item = card.createItemStack(lang, false);
+                ItemMeta meta = item.getItemMeta();
+                if (meta != null) {
+                    // Embed the resource-pack card glyph directly in the hover tooltip
+                    // (native MC protocol has no server-side inventory hover event).
+                    List<net.kyori.adventure.text.Component> lore = meta.hasLore() && meta.lore() != null
+                            ? new ArrayList<>(meta.lore()) : new ArrayList<>();
+                    int cp = card.getGlyphCodepoint();
+                    if (card instanceof com.rounds.api.impl.CustomCardAdapter adapter
+                            && adapter.getCustomCard().getGlyph() != null) {
+                        cp = adapter.getCustomCard().getGlyph();
                     }
+                    if (cp > 0) {
+                        lore.add(net.kyori.adventure.text.Component.empty());
+                        lore.add(net.kyori.adventure.text.Component.text(String.valueOf((char) cp))
+                                .font(net.kyori.adventure.key.Key.key("rounds", "default"))
+                                .color(net.kyori.adventure.text.format.NamedTextColor.WHITE)
+                                .decoration(net.kyori.adventure.text.format.TextDecoration.ITALIC, false));
+                    }
+                    if (viewer.hasPermission("rounds.admin")) {
+                        lore.add(net.kyori.adventure.text.Component.empty());
+                        lore.add(net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer.legacySection()
+                                .deserialize(Messages.get("card.show-admin-hint")));
+                    }
+                    meta.lore(lore);
+                    item.setItemMeta(meta);
                 }
                 inv.setItem(i - startIndex, item);
             }
@@ -202,7 +219,187 @@ public class CardGUIListener implements Listener {
         viewer.openInventory(inv);
     }
 
-    public void openCardActionMenu(Player admin, Player target, Card card, int cardIndex, int returnPage) {
+    /**
+     * Compact choice menu opened when clicking a player's name in the card-picked chat message.
+     */
+    public void openPlayerMenu(Player viewer, Player target) {
+        String title = "\u00A78[\u00A76Rounds\u00A78] \u00A7f" + target.getName();
+        Inventory inv = Bukkit.createInventory(new PlayerMenuHolder(target.getUniqueId()), 27, title);
+
+        ItemStack border = makePane(Material.GRAY_STAINED_GLASS_PANE);
+        for (int i = 0; i < 27; i++) {
+            inv.setItem(i, border);
+        }
+
+        ItemStack cardsBtn = new ItemStack(Material.BOOK);
+        ItemMeta cm = cardsBtn.getItemMeta();
+        int count = plugin.getPlayerDataManager().getData(target).getOwnedCards().size();
+        cm.setDisplayName(ChatColor.GOLD + "Посмотреть карточки");
+        List<String> cl = new ArrayList<>();
+        cl.add(ChatColor.GRAY + "Игрок: " + ChatColor.WHITE + target.getName());
+        cl.add(ChatColor.GRAY + "Карт в колоде: " + ChatColor.WHITE + count);
+        cl.add("");
+        cl.add(ChatColor.DARK_GRAY + "Нажмите, чтобы открыть");
+        cm.setLore(cl);
+        cardsBtn.setItemMeta(cm);
+        inv.setItem(11, cardsBtn);
+
+        ItemStack statsBtn = new ItemStack(Material.COMPASS);
+        ItemMeta sm = statsBtn.getItemMeta();
+        sm.setDisplayName(ChatColor.AQUA + "Посмотреть статистику");
+        List<String> sl = new ArrayList<>();
+        sl.add(ChatColor.GRAY + "Игрок: " + ChatColor.WHITE + target.getName());
+        sl.add(ChatColor.GRAY + "Боевые параметры, щит и эффекты");
+        sl.add("");
+        sl.add(ChatColor.DARK_GRAY + "Нажмите, чтобы открыть");
+        sm.setLore(sl);
+        statsBtn.setItemMeta(sm);
+        inv.setItem(15, statsBtn);
+
+        ItemStack closeBtn = new ItemStack(Material.BARRIER);
+        ItemMeta clm = closeBtn.getItemMeta();
+        clm.setDisplayName(ChatColor.RED + "Закрыть");
+        closeBtn.setItemMeta(clm);
+        inv.setItem(22, closeBtn);
+
+        viewer.openInventory(inv);
+    }
+
+    /**
+     * Strict, structured stats viewer matching the card viewer layout.
+     */
+    public void openStats(Player viewer, Player target) {
+        var data = plugin.getPlayerDataManager().getData(target);
+        String title = "\u00A78[\u00A76Rounds\u00A78] \u00A7fСтатистика: " + target.getName();
+        Inventory inv = Bukkit.createInventory(new StatsViewHolder(target.getUniqueId()), 54, title);
+
+        ItemStack dark = makePane(Material.BLACK_STAINED_GLASS_PANE);
+        ItemStack gray = makePane(Material.GRAY_STAINED_GLASS_PANE);
+        for (int i = 0; i < 54; i++) {
+            inv.setItem(i, (i < 9 || i >= 45) ? gray : dark);
+        }
+
+        // Slot 4: Player header
+        ItemStack head = new ItemStack(Material.PLAYER_HEAD);
+        if (head.getItemMeta() instanceof org.bukkit.inventory.meta.SkullMeta skull) {
+            skull.setOwningPlayer(target);
+            var team = plugin.getTeamManager() != null ? plugin.getTeamManager().getPlayerTeam(target.getUniqueId()) : null;
+            String teamLabel = team != null ? team.getColor() + team.name() : ChatColor.GRAY + "NONE";
+            skull.setDisplayName(ChatColor.GOLD + target.getName());
+            skull.setLore(List.of(
+                    ChatColor.GRAY + "Команда: " + teamLabel,
+                    ChatColor.GRAY + "Карт: " + ChatColor.WHITE + data.getOwnedCards().size()
+            ));
+            head.setItemMeta(skull);
+        }
+        inv.setItem(4, head);
+
+        // Row 2: Core combat stats
+        inv.setItem(19, statItem(Material.RED_DYE, "Здоровье",
+                ChatColor.WHITE + GameManager.formatHeartCount(target)));
+        inv.setItem(20, statItem(Material.IRON_SWORD, "Урон",
+                ChatColor.WHITE + String.format(java.util.Locale.US, "%.1f", data.getEffectiveDamage(target))));
+        List<String> atkLore = new ArrayList<>();
+        atkLore.add(ChatColor.GRAY + "Задержка: " + ChatColor.WHITE + fmtSec(com.rounds.item.GunItem.getAttackCooldownSeconds(data)));
+        if (data.atkSpeed != 0.0) {
+            atkLore.add(ChatColor.GRAY + "Модификатор: " + ChatColor.WHITE + String.format(java.util.Locale.US, "%+.0f%%", data.atkSpeed * 100.0));
+        }
+        inv.setItem(21, statItem(Material.FEATHER, "Скорость атаки", atkLore));
+        inv.setItem(22, statItem(Material.ARROW, "Патроны и пули", List.of(
+                ChatColor.GRAY + "Обойма: " + ChatColor.WHITE + String.format(java.util.Locale.US, "%.0f / %.0f", data.ammo, data.maxAmmo),
+                ChatColor.GRAY + "Пуль за выстрел: " + ChatColor.WHITE + (int) Math.max(data.bullets, 1)
+        )));
+        inv.setItem(23, statItem(Material.SPECTRAL_ARROW, "Баллистика", List.of(
+                ChatColor.GRAY + "Скорость пули: " + ChatColor.WHITE + String.format(java.util.Locale.US, "%.1f", data.bulletSpeed),
+                ChatColor.GRAY + "Размер пули: " + ChatColor.WHITE + String.format(java.util.Locale.US, "%.1f", data.bigBullet)
+        )));
+        inv.setItem(24, statItem(Material.CLOCK, "Перезарядка",
+                ChatColor.WHITE + fmtSec(com.rounds.item.GunItem.getReloadDurationSeconds(data))));
+        inv.setItem(25, statItem(Material.SLIME_BALL, "Рикошет и наводка", List.of(
+                ChatColor.GRAY + "Отскоки: " + ChatColor.WHITE + String.format(java.util.Locale.US, "%.0f", data.bouncePl),
+                ChatColor.GRAY + "Самонаведение: " + ChatColor.WHITE + String.format(java.util.Locale.US, "%.1f", data.homing)
+        )));
+
+        // Row 3: Shield, Mobility & Effects
+        int extraCharges = (int) Math.max(data.shieldCharge + data.doubleBlock, 0);
+        int currentCharges = com.rounds.item.GunItem.getShieldCharges(target.getUniqueId());
+        inv.setItem(29, statItem(Material.SHIELD, "Щит", List.of(
+                ChatColor.GRAY + "Длительность: " + ChatColor.WHITE + fmtSec(com.rounds.item.GunItem.getShieldDurationSeconds(plugin, data)),
+                ChatColor.GRAY + "Перезарядка: " + ChatColor.WHITE + fmtSec(com.rounds.item.GunItem.getActualShieldCooldownMs(plugin, data) / 1000.0),
+                ChatColor.GRAY + "Заряды: " + ChatColor.WHITE + currentCharges + " / " + (1 + extraCharges)
+        )));
+        inv.setItem(31, statItem(Material.RABBIT_FOOT, "Мобильность и дальность", List.of(
+                ChatColor.GRAY + "Высота прыжка: " + ChatColor.WHITE + String.format(java.util.Locale.US, "%.1f", 2.0 + data.jumpHeight),
+                ChatColor.GRAY + "Дальность атаки: " + ChatColor.WHITE + String.format(java.util.Locale.US, "%.1f", data.atkr)
+        )));
+
+        List<String> effLore = new ArrayList<>();
+        if (data.cold > 0) effLore.add(ChatColor.GRAY + "Холод: " + ChatColor.WHITE + "ур. " + String.format(java.util.Locale.US, "%.0f", Math.max(1, data.coldLvl)));
+        if (data.poison > 0) effLore.add(ChatColor.GRAY + "Яд: " + ChatColor.WHITE + "ур. " + String.format(java.util.Locale.US, "%.0f", Math.max(1, data.poisonLvl)));
+        if (data.parazit > 0) effLore.add(ChatColor.GRAY + "Паразит: " + ChatColor.WHITE + "ур. " + String.format(java.util.Locale.US, "%.0f", Math.max(1, data.parazitLvl)));
+        if (data.leech > 0) effLore.add(ChatColor.GRAY + "Вампиризм: " + ChatColor.WHITE + String.format(java.util.Locale.US, "%.0f%%", data.leech));
+        if (data.trusterLvl > 0) effLore.add(ChatColor.GRAY + "Отбрасывание: " + ChatColor.WHITE + String.format(java.util.Locale.US, "%.1f", data.trusterLvl));
+        if (effLore.isEmpty()) effLore.add(ChatColor.DARK_GRAY + "Нет активных эффектов");
+        inv.setItem(33, statItem(Material.BREWING_STAND, "Боевые эффекты", effLore));
+
+        // Row 4: Special mechanics
+        List<String> specLore = new ArrayList<>();
+        if (data.grow > 0) specLore.add(ChatColor.GRAY + "Рост: " + ChatColor.WHITE + String.format(java.util.Locale.US, "%.1f", data.grow));
+        if (data.empower > 0) specLore.add(ChatColor.GRAY + "Усиление: " + ChatColor.WHITE + String.format(java.util.Locale.US, "%.0f", data.empower));
+        if (data.bombBullet > 0) specLore.add(ChatColor.GRAY + "Взрывные пули: " + ChatColor.WHITE + String.format(java.util.Locale.US, "%.0f", data.bombBullet));
+        if (data.bombOnBlock > 0) specLore.add(ChatColor.GRAY + "Бомбы при блоке: " + ChatColor.WHITE + String.format(java.util.Locale.US, "%.0f", data.bombOnBlock));
+        if (data.decay > 0) specLore.add(ChatColor.GRAY + "Распад: " + ChatColor.WHITE + fmtSec(data.decay));
+        if (data.echo > 0) specLore.add(ChatColor.GRAY + "Эхо блока: " + ChatColor.WHITE + String.format(java.util.Locale.US, "%.0f", data.echo));
+        if (specLore.isEmpty()) specLore.add(ChatColor.DARK_GRAY + "Нет особых эффектов");
+        inv.setItem(40, statItem(Material.ENCHANTED_BOOK, "Особые эффекты", specLore));
+
+        // Bottom control row
+        ItemStack back = new ItemStack(Material.ARROW);
+        ItemMeta bm = back.getItemMeta();
+        bm.setDisplayName(ChatColor.YELLOW + "Назад");
+        back.setItemMeta(bm);
+        inv.setItem(45, back);
+
+        ItemStack cardsBtn = new ItemStack(Material.BOOK);
+        ItemMeta cm = cardsBtn.getItemMeta();
+        cm.setDisplayName(ChatColor.GOLD + "Посмотреть карточки");
+        cardsBtn.setItemMeta(cm);
+        inv.setItem(49, cardsBtn);
+
+        ItemStack close = new ItemStack(Material.BARRIER);
+        ItemMeta clm = close.getItemMeta();
+        clm.setDisplayName(ChatColor.RED + "Закрыть");
+        close.setItemMeta(clm);
+        inv.setItem(53, close);
+
+        viewer.openInventory(inv);
+    }
+
+    private static ItemStack makePane(Material mat) {
+        ItemStack pane = new ItemStack(mat);
+        ItemMeta meta = pane.getItemMeta();
+        meta.setDisplayName(" ");
+        pane.setItemMeta(meta);
+        return pane;
+    }
+
+    private static ItemStack statItem(Material mat, String name, String value) {
+        return statItem(mat, name, List.of(value));
+    }
+
+    private static ItemStack statItem(Material mat, String name, List<String> lore) {
+        ItemStack item = new ItemStack(mat);
+        ItemMeta meta = item.getItemMeta();
+        meta.setDisplayName(ChatColor.GOLD + name);
+        meta.setLore(lore);
+        meta.addItemFlags(org.bukkit.inventory.ItemFlag.HIDE_ATTRIBUTES);
+        item.setItemMeta(meta);
+        return item;
+    }
+
+    private static String fmtSec(double seconds) {
+        return String.format(java.util.Locale.US, "%.2f с", Math.max(0.0, seconds));
+    }    public void openCardActionMenu(Player admin, Player target, Card card, int cardIndex, int returnPage) {
         String lang = Messages.getLanguageCode();
         String title = "\u00A78[\u00A76Rounds\u00A78] " + Messages.get("card.action-menu-title");
         Inventory inv = Bukkit.createInventory(new CardActionHolder(target.getUniqueId(), card.getId(), cardIndex, returnPage), 27, title);
@@ -277,6 +474,38 @@ public class CardGUIListener implements Listener {
     @EventHandler
     public void onInventoryClick(InventoryClickEvent event) {
         if (!(event.getWhoClicked() instanceof Player player)) return;
+
+        if (event.getInventory().getHolder() instanceof PlayerMenuHolder menuHolder) {
+            event.setCancelled(true);
+            int rawSlot = event.getRawSlot();
+            Player target = Bukkit.getPlayer(menuHolder.getTargetId());
+            if (rawSlot == 11 && target != null) {
+                openShow(player, target, 1);
+                player.playSound(player.getLocation(), org.bukkit.Sound.UI_BUTTON_CLICK, SoundCategory.RECORDS, 0.7f, 1.0f);
+            } else if (rawSlot == 15 && target != null) {
+                openStats(player, target);
+                player.playSound(player.getLocation(), org.bukkit.Sound.UI_BUTTON_CLICK, SoundCategory.RECORDS, 0.7f, 1.0f);
+            } else if (rawSlot == 22) {
+                player.closeInventory();
+            }
+            return;
+        }
+
+        if (event.getInventory().getHolder() instanceof StatsViewHolder statsHolder) {
+            event.setCancelled(true);
+            int rawSlot = event.getRawSlot();
+            Player target = Bukkit.getPlayer(statsHolder.getTargetId());
+            if (rawSlot == 45 && target != null) {
+                openPlayerMenu(player, target);
+                player.playSound(player.getLocation(), org.bukkit.Sound.UI_BUTTON_CLICK, SoundCategory.RECORDS, 0.7f, 1.0f);
+            } else if (rawSlot == 49 && target != null) {
+                openShow(player, target, 1);
+                player.playSound(player.getLocation(), org.bukkit.Sound.UI_BUTTON_CLICK, SoundCategory.RECORDS, 0.7f, 1.0f);
+            } else if (rawSlot == 53) {
+                player.closeInventory();
+            }
+            return;
+        }
 
         if (event.getInventory().getHolder() instanceof CardsShowHolder showHolder) {
             event.setCancelled(true);
@@ -384,7 +613,9 @@ public class CardGUIListener implements Listener {
         if (!(event.getWhoClicked() instanceof Player)) return;
         if (event.getInventory().getHolder() instanceof CardGUIHolder
                 || event.getInventory().getHolder() instanceof CardsShowHolder
-                || event.getInventory().getHolder() instanceof CardActionHolder) {
+                || event.getInventory().getHolder() instanceof CardActionHolder
+                || event.getInventory().getHolder() instanceof PlayerMenuHolder
+                || event.getInventory().getHolder() instanceof StatsViewHolder) {
             event.setCancelled(true);
         }
     }
@@ -461,6 +692,20 @@ public class CardGUIListener implements Listener {
         public Inventory getInventory() {
             return null;
         }
+    }
+
+    public static class PlayerMenuHolder implements InventoryHolder {
+        private final UUID targetId;
+        public PlayerMenuHolder(UUID targetId) { this.targetId = targetId; }
+        public UUID getTargetId() { return targetId; }
+        @Override public Inventory getInventory() { return null; }
+    }
+
+    public static class StatsViewHolder implements InventoryHolder {
+        private final UUID targetId;
+        public StatsViewHolder(UUID targetId) { this.targetId = targetId; }
+        public UUID getTargetId() { return targetId; }
+        @Override public Inventory getInventory() { return null; }
     }
 
     public static class CardActionHolder implements InventoryHolder {

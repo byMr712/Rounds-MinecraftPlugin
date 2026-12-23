@@ -375,14 +375,11 @@ public class CardManager {
         TextComponent playerComp = new TextComponent(teamColor + player.getName());
         playerComp.setClickEvent(new ClickEvent(
                 ClickEvent.Action.RUN_COMMAND,
-                "/rdebug cards show " + player.getName()
+                "/rdebug cards menu " + player.getName()
         ));
-        String hoverText = Messages.get("card.show-player-cards-hover", player.getName());
-        if (hoverText == null || hoverText.equals("card.show-player-cards-hover")) {
-            hoverText = "ru".equalsIgnoreCase(lang)
-                    ? "§7Нажмите, чтобы посмотреть карты игрока " + player.getName()
-                    : "§7Click to view cards of " + player.getName();
-        }
+        String hoverText = "ru".equalsIgnoreCase(lang)
+                ? "§7Нажмите, чтобы выбрать действие для " + player.getName()
+                : "§7Click to view cards or stats of " + player.getName();
         playerComp.setHoverEvent(new HoverEvent(
                 HoverEvent.Action.SHOW_TEXT,
                 new ComponentBuilder(hoverText).create()

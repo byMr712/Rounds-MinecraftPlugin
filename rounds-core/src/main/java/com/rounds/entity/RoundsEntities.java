@@ -1208,6 +1208,9 @@ public class RoundsEntities implements Listener {
         spawnBullet(shooter, loc, velocity, data, cohortId, stack, 1.0);
     }
 
+    private static long lastStormCohortId = -1L;
+    private static int lastStormProcs = 0;
+
     public static Bullet createBullet(Player shooter, Location loc, Vector velocity, PlayerData data,
                                       long cohortId, int stack, double damageMultiplier) {
         double scale = data.bigBullet > 0 ? 2.0 * Math.pow(BIG_BULLET_GROWTH, data.bigBullet - 1) : 1.0;
@@ -1227,11 +1230,11 @@ public class RoundsEntities implements Listener {
         bullet.cohortId = cohortId;
         bullet.stack = Math.max(stack, 1);
         if (data.stormCaller > 0) {
-            int procs = 0;
-            for (int i = 0; i < bullet.stack; i++) {
-                if (Math.random() < data.stormCaller) procs++;
+            if (cohortId != lastStormCohortId) {
+                lastStormCohortId = cohortId;
+                lastStormProcs = (Math.random() < data.stormCaller) ? 1 : 0;
             }
-            bullet.stormProcs = procs;
+            bullet.stormProcs = lastStormProcs;
         }
         bullet.hitRadius = HIT_RADIUS * Math.pow(BIG_BULLET_GROWTH, data.bigBullet);
         return bullet;

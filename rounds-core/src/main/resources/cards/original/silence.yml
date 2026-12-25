@@ -9,7 +9,7 @@ material: OBSIDIAN
 enabled: true
 art: card30.png
 variations:
-  - rarity: RARE
+  - rarity: EPIC
     art: card52-rare
     effects:
       silence: 1

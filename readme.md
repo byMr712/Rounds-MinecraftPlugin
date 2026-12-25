@@ -541,9 +541,9 @@ triggers:
 Кодовые позиции растровых глифов шрифта (`0xE000` + `familyId`) идентичны во всех пакетах. Игрок просто выбирает ресурспак своего языка в настройках Minecraft без необходимости менять что-либо на сервере.
 
 Контрольные суммы SHA-1 актуальных пакетов:
-- `Rounds-ResourcePack-RU.zip`: `44f6abff97c99ea60438a8a729f7b587535c77de`
-- `Rounds-ResourcePack-EN.zip`: `44a78ef6271a721b70fb213701171899d9adf73e`
-- `Rounds-ResourcePack-For-Developers.zip`: `911ea4121fc7256c88e06e38c20119c8df387b0e`
+- `Rounds-ResourcePack-RU.zip`: `6bbd1b6ae08ddd35c8660c1f06ea0ef9429bfa1c`
+- `Rounds-ResourcePack-EN.zip`: `3497fbdef36ee2982da06b365ed2f9aa4315243a`
+- `Rounds-ResourcePack-For-Developers.zip`: `2c25c9b6e762bb49fcfaef906e27b96a9a091ac8`
 
 ### 2. Полная архитектура и стандарты ресурспака
 

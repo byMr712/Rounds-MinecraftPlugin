@@ -10,6 +10,6 @@ enabled: true
 art: card30.png
 variations:
   - rarity: EPIC
-    art: card52-rare
+    art: card52-epic
     effects:
       silence: 1

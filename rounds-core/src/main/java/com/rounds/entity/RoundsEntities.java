@@ -456,7 +456,7 @@ public class RoundsEntities implements Listener {
                     nearest.getWorld().playSound(nearest.getLocation(), Sound.ENTITY_PLAYER_HURT, SoundCategory.RECORDS, 0.7f, 1f);
                     Player shooter = Bukkit.getPlayer(b.ownerId);
                     applyHitRedEffects(nearest, (shooter != null ? shooter.getEyeLocation() : b.loc), nearest.getEyeLocation());
-                    applyPostHitEffects(b.ownerId, shooterData, nearest, finalDamage, b.stack);
+                    applyPostHitEffects(b.ownerId, shooterData, nearest, finalDamage, b.stack, b.stormProcs);
                     applyDirectHitEffects(b, shooterData, nearest, finalDamage);
                     if (plugin != null && plugin.getTelemetry() != null) {
                         plugin.getTelemetry().onBulletHit(b, nearest, finalDamage, false,
@@ -700,7 +700,7 @@ public class RoundsEntities implements Listener {
             hitEnt.getWorld().playSound(hitEnt.getLocation(), Sound.ENTITY_PLAYER_HURT, SoundCategory.RECORDS, 0.7f, 1f);
             Player shooter = Bukkit.getPlayer(b.ownerId);
             applyHitRedEffects(hitEnt, (shooter != null ? shooter.getEyeLocation() : b.spawnLoc), new Location(world, hitPX, hitPY, hitPZ));
-            applyPostHitEffects(b.ownerId, shooterData, hitEnt, finalDmg, b.stack);
+            applyPostHitEffects(b.ownerId, shooterData, hitEnt, finalDmg, b.stack, b.stormProcs);
             applyDirectHitEffects(b, shooterData, hitEnt, finalDmg);
             if (plugin != null && plugin.getTelemetry() != null) {
                 plugin.getTelemetry().onBulletHit(b, hitEnt, finalDmg, false,
@@ -764,8 +764,8 @@ public class RoundsEntities implements Listener {
                 Location hitLoc = new Location(world, hx, hy, hz);
                 if (bd.toxicCloud > 0) spawnToxicCloud(hitLoc, b.ownerId, bd);
                 if (bd.bombBullet > 0) spawnBomb(hitLoc, b.ownerId, bd.getEffectiveDamage() * 0.3);
-                if (bd.stormCaller > 0 && Math.random() < bd.stormCaller) {
-                    spawnStormLightning(world, hitLoc, b.ownerId, b.stack);
+                if (b.stormProcs > 0) {
+                    spawnStormLightning(world, hitLoc, b.ownerId, b.stormProcs);
                 }
             }
 
@@ -1121,7 +1121,7 @@ public class RoundsEntities implements Listener {
     }
 
     private static void applyPostHitEffects(UUID ownerId, PlayerData shooter, LivingEntity target,
-                                            double damageDealt, int stack) {
+                                            double damageDealt, int stack, int stormProcs) {
         if (target instanceof Player tp) {
             PlayerData td = plugin.getPlayerDataManager().getData(tp.getUniqueId());
             if (td != null) {
@@ -1143,8 +1143,8 @@ public class RoundsEntities implements Listener {
                 com.rounds.listener.LegendaryEffects.onDirectDamage(tp, td, damageDealt, ownerId);
             }
         }
-        if (shooter != null && shooter.stormCaller > 0 && Math.random() < shooter.stormCaller) {
-            spawnStormLightning(target.getWorld(), target.getLocation(), ownerId, stack);
+        if (stormProcs > 0) {
+            spawnStormLightning(target.getWorld(), target.getLocation(), ownerId, stormProcs);
         }
     }
 
@@ -1226,6 +1226,13 @@ public class RoundsEntities implements Listener {
         );
         bullet.cohortId = cohortId;
         bullet.stack = Math.max(stack, 1);
+        if (data.stormCaller > 0) {
+            int procs = 0;
+            for (int i = 0; i < bullet.stack; i++) {
+                if (Math.random() < data.stormCaller) procs++;
+            }
+            bullet.stormProcs = procs;
+        }
         bullet.hitRadius = HIT_RADIUS * Math.pow(BIG_BULLET_GROWTH, data.bigBullet);
         return bullet;
     }
@@ -1345,11 +1352,8 @@ public class RoundsEntities implements Listener {
 
     public static void spawnStormLightning(World world, Location loc, UUID ownerId, int stack) {
         if (world == null || loc == null) return;
-        LightningStrike strike = world.strikeLightning(loc);
+        world.strikeLightningEffect(loc);
         Player attacker = ownerId != null ? Bukkit.getPlayer(ownerId) : null;
-        if (attacker != null) {
-            try { strike.setCausingPlayer(attacker); } catch (Throwable ignored) {}
-        }
         world.playSound(loc, Sound.ENTITY_LIGHTNING_BOLT_THUNDER, SoundCategory.WEATHER, 5.0f, 1.0f);
         world.playSound(loc, Sound.ENTITY_LIGHTNING_BOLT_IMPACT, SoundCategory.WEATHER, 2.0f, 1.0f);
         try { world.spawnParticle(Particle.FLASH, loc.clone().add(0, 1, 0), 2); } catch (Throwable ignored) {}
